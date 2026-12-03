@@ -1,0 +1,31 @@
+# 系统与临时文件
+Thumbs.db
+Desktop.ini
+*.tmp
+~$*
+# 应用标记：localDir 是各机器本地路径，不入库（每台电脑各自维护）
+.wbapp_*.genie
+# Node / Python 缓存
+node_modules/
+__pycache__/
+*.pyc
+# 小程序构建产物
+xiaobing-data/miniprogram_npm/
+# 工作区运行时状态（保留 memory 记忆与部署标记，见下方例外）
+.workbuddy/*
+!.workbuddy/applications.yaml
+!.workbuddy/memory/
+
+# === 精简仓库：以下为可再生/非运行必需的冗余内容，不入库 ===
+# 游戏配置解码快照与原始包（可从微信缓存用 tools/decode_config.py 重新解码）
+data/configs/
+# 客户端解包产物（逆向分析用，非小程序运行所需；可用 tools/wxapkg_unpack.py 重新解包）
+unpacked/
+unpacked-v103/
+unpacked-v104/
+# 抓图与生成图片（调试产物）
+captures/
+generated-images/
+# 一次性参考文档与临时文件
+*.docx
+tmp_pet_sample.json
