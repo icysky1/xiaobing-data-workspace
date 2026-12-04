@@ -77,12 +77,19 @@ function petSkillTiers(p, lv) {
     let idx = -1
     g.items.forEach((it, i) => { if ((it.ul || 1) <= L) idx = i })
     if (idx < 0) return
+    const cur = g.items[idx]
+    const lo = cur.ul || 1
+    // 该档的生效区间：本档解锁等级 ~ 下一档解锁等级-1（末档到上限 PET_LV_MAX）
+    const hi = idx + 1 < g.items.length ? (g.items[idx + 1].ul || PET_LV_MAX + 1) - 1 : PET_LV_MAX
     out.push({
       name: g.name,
       tier: idx + 1,
       tiers: g.items.length,
-      need: g.items[idx].ul || 1,
-      text: g.items[idx].n + '：' + g.items[idx].d,
+      need: lo,
+      lo: lo,
+      hi: hi,
+      range: lo + '-' + hi,
+      text: cur.n + '：' + cur.d,
     })
   })
   return out
@@ -569,7 +576,6 @@ function applyEffect(eff, units, holderUnit, incoming, mult) {
         v = v * (1 + (u.negTaken || 0))
         if (eff.fromScheme && u.schemeImmune) v = v * (1 - u.schemeImmune) // 无视敌军军师技效果
       }
-      if (!incoming && v > 0 && u.buffAmp !== undefined) v = v * u.buffAmp // 受到技能加成效果±X%
       if (at.pct) {
         // 效果分两类（314458 全技能日志 18 图逐项定案）：
         //   被动（羁绊/阵营效果，无 holder 或 src=阵营效果）：构成「进场态」。
@@ -582,6 +588,9 @@ function applyEffect(eff, units, holderUnit, incoming, mult) {
         // 被动 = 羁绊（无 holder/src）与阵营效果（src=阵营效果）；阵容技能(src=阵容技能)/军师技(fromScheme)/英雄神兽技(holder) 都是 active
         const passive = !eff.holder && !eff.fromScheme && (!eff.src || eff.src === '阵营效果')
         if (!passive) {
+          // 「受到技能加成效果±X%」只放大战斗技能(apF/apI)，不放大羁绊被动(pf/pi)与阵营效果(pfm/pim)。
+          // 进场态=被动结算，不应被战斗期buff放大器污染（飞仙黄帝f0偏高16%的根因）。
+          if (!incoming && v > 0 && u.buffAmp !== undefined) v = v * u.buffAmp
           if (at.a !== 'i') u.apF = (u.apF || 0) + v
           if (at.a !== 'f') u.apI = (u.apI || 0) + v
         } else if (v < 0) {
@@ -602,6 +611,8 @@ function applyEffect(eff, units, holderUnit, incoming, mult) {
           if (at.a !== 'i') u.df += v
           if (at.a !== 'f') u.di += v
         } else {
+          // 同上：只放大战斗技能的固定值增量，被动固定值不放大
+          if (!incoming && v > 0 && u.buffAmp !== undefined) v = v * u.buffAmp
           if (at.a !== 'i') u.afF = (u.afF || 0) + v
           if (at.a !== 'f') u.afI = (u.afI || 0) + v
         }
@@ -611,10 +622,15 @@ function applyEffect(eff, units, holderUnit, incoming, mult) {
 }
 
 // ============ 单侧阵容的完整收集与计算 ============
-function collectSide(slots, petLv, rankPct) {
+// rankInBase：官阶是否乘进「进场武力底数」。静态面板(calcAll)传 true 保持原样；
+// 动态推演(buildBattleSides)传 false —— 12-05 实战定案：进场武力 f0 不含官阶
+// （飞仙黄帝基础117.5×羁绊2.5×阵营1.239=364，正好等于实战进场武364；
+//  若含7%官阶得389，偏高7%）。官阶改由 battleSim 的 finalMult 在终局三排战力上结算。
+function collectSide(slots, petLv, rankPct, rankInBase) {
+  const rankOnBase = rankInBase !== false
   // 官阶加成：武力/智力各 +rankPct%，直接乘在英雄基础值上（客户端 kindomJob 口径）。
   // 神兽自身不乘，靠「继承同排英雄武力/智力」自动跟随。
-  const rm = 1 + (Math.max(0, Number(rankPct) || 0) / 100)
+  const rm = rankOnBase ? 1 + (Math.max(0, Number(rankPct) || 0) / 100) : 1
   const units = []
   slots.forEach((s) => {
     if (!s.unit) return
@@ -677,7 +693,7 @@ function collectSide(slots, petLv, rankPct) {
     r.unq.forEach((t) => pushUnq(petUnit.name + '：' + t))
     detail.petLv = plv
     detail.petName = petUnit.name
-    detail.petSkillTiers = tiers.map((t) => ({ name: t.name, label: 'Lv' + t.tier + '/' + t.tiers, need: t.need, text: t.text }))
+    detail.petSkillTiers = tiers.map((t) => ({ name: t.name, label: 'Lv' + t.tier + '/' + t.tiers, need: t.need, range: t.range, text: t.text }))
   }
   // 羁绊（客户端口径：加给羁绊拥有者自己，搭档全部在场才激活；互为搭档的双方各自持有一条、各自吃到）
   const act = activeFetters(heroUnits.map((u) => u.name))
@@ -1218,10 +1234,10 @@ function sidePackets(col, foeCol, ownMap, foeMap) {
   return pkts
 }
 
-function makeBattleSide(label, res, petBase) {
+function makeBattleSide(label, res, petBase, finalMult) {
   return {
     label: label,
-    finalMult: FINAL_MULT,
+    finalMult: finalMult === undefined ? FINAL_MULT : finalMult,
     units: res.units.map((u) => ({
       name: u.name,
       kind: u.kind,
@@ -1256,8 +1272,11 @@ function basePowerOf(col) {
 }
 
 function buildBattleSides(oursSlots, enemySlots, petLvOurs, petLvEnemy, rankOurs, rankEnemy) {
-  const oc = collectSide(oursSlots, petLvOurs, rankPctOf(rankOurs))
-  const ec = collectSide(enemySlots, petLvEnemy, rankPctOf(rankEnemy))
+  // 动态推演：官阶不进进场武力底数(rankInBase=false)，改在终局战力以 finalMult 结算。
+  const oc = collectSide(oursSlots, petLvOurs, rankPctOf(rankOurs), false)
+  const ec = collectSide(enemySlots, petLvEnemy, rankPctOf(rankEnemy), false)
+  const rankMultOurs = 1 + (Math.max(0, rankPctOf(rankOurs)) / 100)
+  const rankMultEnemy = 1 + (Math.max(0, rankPctOf(rankEnemy)) / 100)
   const bpO = basePowerOf(oc)
   const bpE = basePowerOf(ec)
   const powerOurs = bpO.power
@@ -1288,10 +1307,11 @@ function buildBattleSides(oursSlots, enemySlots, petLvOurs, petLvEnemy, rankOurs
   oc._lx = lianXieMapOf(oc)
   ec._lx = lianXieMapOf(ec)
 
-  const ours = makeBattleSide('我方', oursRes, bpO.petBase)
-  const enemy = makeBattleSide('敌方', enemyRes, bpE.petBase)
-  ours.power = powerOurs
-  enemy.power = powerEnemy
+  const ours = makeBattleSide('我方', oursRes, bpO.petBase, rankMultOurs)
+  const enemy = makeBattleSide('敌方', enemyRes, bpE.petBase, rankMultEnemy)
+  // 先手/秒杀判定用基础战力，也需含官阶（与终局同口径）
+  ours.power = powerOurs * rankMultOurs
+  enemy.power = powerEnemy * rankMultEnemy
   ours.skills = sidePackets(oc, ec, ownO, foeO)
   enemy.skills = sidePackets(ec, oc, ownE, foeE)
   return { ours: ours, enemy: enemy, res: { ours: oursRes, enemy: enemyRes } }
@@ -1621,7 +1641,7 @@ Page({
       lv: L,
       cntLabel: cur.name + ' · Lv' + L,
       tierLabel: tiers.length ? tiers.map((t) => t.name + ' Lv' + t.tier + '/' + t.tiers).join(' · ') : '该兽无技能',
-      tiers: tiers.map((t) => ({ name: t.name, label: 'Lv' + t.tier + '/' + t.tiers, need: t.need, text: t.text })),
+      tiers: tiers.map((t) => ({ name: t.name, label: 'Lv' + t.tier + '/' + t.tiers, need: t.need, range: t.range, text: t.text })),
     }
   },
   // 当前选定的那一只（生成/推演都用它）

@@ -446,6 +446,7 @@
   padding: 0 6rpx;
 }
 .pet-lv-lab { font-size: 22rpx; color: #8a7a60; flex-shrink: 0; }
+.pet-lv-hint { font-size: 20rpx; color: #b09a78; flex-shrink: 0; }
 .pet-lv-input {
   width: 120rpx;
   height: 44rpx;

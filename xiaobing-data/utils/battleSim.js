@@ -207,9 +207,13 @@ function cloneState(p) {
   return { label: p.label, units, bySlot: p.bySlot, byUnit: p.byUnit }
 }
 
-// 神兽继承是【动态】的：神兽自身无武力智力，随时 = 同排英雄当前值 × 继承系数
-// （ID:314458 实战：帝江战斗中显示 2688，随英雄被增益同步上涨）
-// 每次技能结算后刷新同场双方神兽的底数（覆盖式，神兽自身的 df/pfm 等仍作用在其上）
+// 神兽继承底数锁定【进场态快照 f0/i0】：神兽自身无武力智力 = 同排英雄进场值 × 继承系数。
+// 12-05 实战定案（战斗2逐帧截图反推）：客户端所有英雄/神兽技能的百分比增量都作用于「进场底数」
+//   —— 涸泽之咒+41%→黄帝+148（148/0.41≈361=进场武）、律动+29%→+103（≈355）、掠影+60%→+212（≈353），
+//   全部落在进场态 350~370，而非被技能滚雪球放大后的当前值。
+// 若继承当前值(curForce，含累积 addF)，神兽会随每轮增益反复放大 → 中排虚高到 22700+（实战仅 15550）。
+// 故每次技能结算后按同排英雄的进场快照 f0/i0 重设神兽底数；f0 尚未记录的被动阶段退化用当前值
+// （此时 addF=0，当前值即进场裸值）。覆盖式，神兽自身的 df/pfm 等仍作用在其上。
 function updatePets(state) {
   if (!state || !state.units) return
   for (let i = 0; i < state.units.length; i++) {
@@ -219,8 +223,9 @@ function updatePets(state) {
     for (let j = 0; j < state.units.length; j++) {
       const h = state.units[j]
       if (h.row !== pet.row || h.kind === 'pet') continue
-      sF += curForce(h)
-      sI += curIntel(h)
+      // 被动阶段 f0/i0 尚未记录（=0），退化用当前值；之后一律锁定进场快照
+      sF += h.f0 || curForce(h)
+      sI += h.i0 || curIntel(h)
     }
     pet.baseFmin = pet.baseFmax = (sF * pet.inheritF) / 100
     pet.baseImin = pet.baseImax = (sI * pet.inheritI) / 100
@@ -455,21 +460,16 @@ function runOnce(oursSide, enemySide, opt) {
   fireSlotPhase(pA, pB, A, B, order, 'slot', tally)
 
   // 4) 阵容技能：先手方按号位顺序全放 → 后手方全放
-  //    增量参考值 = 阶段开始时的快照（双方同时取一次；阶段内技能互不叠加：
-  //    314458 实测破军 40%×2003、骁勇 13%×2003，都按快照算而非当前值）
-  const snapF = [A.units.map((u) => curForce(u)), B.units.map((u) => curForce(u))]
-  const snapI = [A.units.map((u) => curIntel(u)), B.units.map((u) => curIntel(u))]
+  //    增量参考值 = 累积后的当前值（用户 12-05 实战定案：阵列御世+45% 给黄帝+318
+  //    → refF≈707=当前累积值，非阶段快照的458）。每条释放时按 curForce 即时取值，
+  //    故同阶段先放的阵列技会被后放的纳入参考（累积高值口径）。
   const eraLists = [
-    { side: A, foe: B, list: pA.eras, si: 0 },
-    { side: B, foe: A, list: pB.eras, si: 1 },
+    { side: A, foe: B, list: pA.eras },
+    { side: B, foe: A, list: pB.eras },
   ]
   for (let k = 0; k < 2; k++) {
     const e = eraLists[order[k]]
-    const ctx = {
-      own: { mode: 'snap', F: snapF[e.si], I: snapI[e.si] },
-      foe: { mode: 'snap', F: snapF[1 - e.si], I: snapI[1 - e.si] },
-    }
-    for (let i = 0; i < e.list.length; i++) fire(e.list[i].sk, e.side, e.foe, tally, ctx)
+    for (let i = 0; i < e.list.length; i++) fire(e.list[i].sk, e.side, e.foe, tally, { own: CUR_REF, foe: CUR_REF })
   }
 
   // 5) 军师技：静态已判定胜方与档位，这里只负责在技能之后结算

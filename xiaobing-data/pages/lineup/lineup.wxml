@@ -112,33 +112,35 @@
     </view>
     <view class="pet-lv">
       <text class="pet-lv-lab">我方神兽等级</text>
-      <view class="pet-chips">
-        <view wx:for="{{petLvPresets}}" wx:key="*this" class="pet-chip {{petPick.lv === item ? 'on' : ''}}" bindtap="pickPetLv" data-v="{{item}}">{{item}}</view>
-      </view>
       <input
         class="pet-lv-input"
         type="number"
         value="{{petPick.lv}}"
-        placeholder="1~110"
+        placeholder="输入1~110"
         bindinput="onPetLvTyping"
         bindblur="onPetLvInput"
         bindconfirm="onPetLvInput"
       />
+      <text class="pet-lv-hint">输完点击别处生效</text>
+      <view class="pet-chips">
+        <view wx:for="{{petLvPresets}}" wx:key="*this" class="pet-chip {{petPick.lv === item ? 'on' : ''}}" bindtap="pickPetLv" data-v="{{item}}">{{item}}</view>
+      </view>
     </view>
     <view class="pet-lv">
       <text class="pet-lv-lab">敌方神兽等级</text>
-      <view class="pet-chips">
-        <view wx:for="{{petLvPresets}}" wx:key="*this" class="pet-chip {{petLvEnemy === item ? 'on' : ''}}" bindtap="pickPetLvEnemy" data-v="{{item}}">{{item}}</view>
-      </view>
       <input
         class="pet-lv-input"
         type="number"
         value="{{petLvEnemy}}"
-        placeholder="1~110"
+        placeholder="输入1~110"
         bindinput="onPetLvEnemyTyping"
         bindblur="onPetLvEnemyInput"
         bindconfirm="onPetLvEnemyInput"
       />
+      <text class="pet-lv-hint">输完点击别处生效</text>
+      <view class="pet-chips">
+        <view wx:for="{{petLvPresets}}" wx:key="*this" class="pet-chip {{petLvEnemy === item ? 'on' : ''}}" bindtap="pickPetLvEnemy" data-v="{{item}}">{{item}}</view>
+      </view>
     </view>
     <view class="pet-pick-sel">技能档位（按 Lv{{petPick.lv}} 生效）：{{petPick.tierLabel}}</view>
   </view>
@@ -147,7 +149,7 @@
     <view wx:if="{{genBanned.names.length}}" class="gen-switch" bindtap="clearBanned">✕ 清空屏蔽({{genBanned.names.length}})</view>
   </view>
   <view wx:if="{{petPick.open}}" class="pet-pick-body">
-    <view class="pet-pick-tip dim">👆 点一下选一只（同时只上一只）。神兽升级只涨技能档、不涨自身战力，所以等级只影响技能；我方/敌方神兽等级分开设置（默认都 110）</view>
+    <view class="pet-pick-tip dim">👆 点一下选一只（同时只上一只）。神兽升级只涨技能档、不涨自身战力，等级只影响技能。等级可直接输入 1~110 任意整数，按输入值落入的区间取对应技能档（如鸣蛇 85-94级→涸泽之咒8档 武力+41%智力+41%；75-89级→旱气鞭笞7档 后排智力+36%）。我方/敌方神兽等级分开设置。</view>
     <view class="pet-chips">
       <view
         wx:for="{{petPick.items}}"
@@ -162,7 +164,7 @@
     <view wx:if="{{petPick.tiers.length}}" class="pet-tier">
       <view wx:for="{{petPick.tiers}}" wx:key="name" class="pet-tier-line">
         <text class="pet-tier-n">{{item.name}}</text>
-        <text class="pet-tier-tag">当前 {{item.label}}（Lv{{item.need}} 解锁）</text>
+        <text class="pet-tier-tag">{{item.range}}级 → {{item.label}}</text>
         <view class="dim">{{item.text}}</view>
       </view>
     </view>
@@ -368,7 +370,7 @@
     <view wx:if="{{detail.skillLabels.length}}" class="sect">英雄技能</view>
     <view wx:for="{{detail.skillLabels}}" wx:key="*this" class="b-line">✦ {{item}}</view>
     <view wx:if="{{detail.petSkillTiers.length}}" class="sect">神兽技能（{{detail.petName}} 按 Lv{{detail.petLv}} 取档）</view>
-    <view wx:for="{{detail.petSkillTiers}}" wx:key="name" class="b-line dim">{{item.name}} {{item.label}} · Lv{{item.need}} 解锁：{{item.text}}</view>
+    <view wx:for="{{detail.petSkillTiers}}" wx:key="name" class="b-line dim">{{item.name}} {{item.label}}（{{item.range}}级）：{{item.text}}</view>
     <view wx:for="{{detail.petLabels}}" wx:key="*this" class="b-line">✦ {{item}}</view>
     <view wx:if="{{!detail.eraBuffs.length && !detail.eraSkills.length && !detail.skillLabels.length && !detail.petLabels.length}}" class="dim">暂无已量化的增益</view>
   </view>

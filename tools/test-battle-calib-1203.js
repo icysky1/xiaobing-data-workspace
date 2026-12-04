@@ -84,20 +84,17 @@ const src = fs.readFileSync(P, 'utf8')
 check('data 默认 throneAdd=0', /throneAdd:\s*0,/.test(src))
 check('onLoad 存储默认 savedThrone=0', /let savedThrone = 0/.test(src))
 
-// ---------- 6) 官阶在动态报文里体现（各放大各自一方） ----------
-const baseF0 = sides.ours.units.reduce((a, u) => a + u.baseFmin, 0)
-const baseE0 = sides.enemy.units.reduce((a, u) => a + u.baseFmin, 0)
+// ---------- 6) 官阶在动态报文里体现（12-05 新口径：不进进场武力底数，改走 finalMult） ----------
+// 进场武力 f0 不含官阶（实战定案：飞仙黄帝基础117.5×羁绊2.5×阵营1.239=364=实战进场武364）
 const sidesRankO = X.buildBattleSides(m.ours.slots, m.enemy.slots, undefined, undefined, 7, 0)
-const oursF7 = sidesRankO.ours.units.reduce((a, u) => a + u.baseFmin, 0)
-const enemyF7 = sidesRankO.enemy.units.reduce((a, u) => a + u.baseFmin, 0)
-check('我方二品放大我方武智基础 ~7%', Math.abs(oursF7 / baseF0 - 1.07) < 0.02, (oursF7 / baseF0).toFixed(4))
-// 空敌方阵容两方都是 0，无法验证敌方；用我方阵容同时放到敌方验证敌方官阶独立
+check('我方二品：进场武力底数不含官阶', Math.abs(sidesRankO.ours.finalMult - 1.07) < 1e-9, sidesRankO.ours.finalMult)
+check('我方二品：官阶走 finalMult 而非 baseF', sidesRankO.ours.units.every((u) => u.baseFmin === sides.ours.units.find((x) => x.name === u.name).baseFmin))
+// 敌方官阶独立：只放大敌方 finalMult
 const m2 = modelWith(withF.slice(0, 5).map((h) => h.name))
 m2.enemy.slots = JSON.parse(JSON.stringify(m2.ours.slots))
 const sidesRankE = X.buildBattleSides(m2.ours.slots, m2.enemy.slots, undefined, undefined, 0, 7)
-const eBase0 = X.buildBattleSides(m2.ours.slots, m2.enemy.slots, undefined, undefined, 0, 0).enemy.units.reduce((a, u) => a + u.baseFmin, 0)
-const eBase7 = sidesRankE.enemy.units.reduce((a, u) => a + u.baseFmin, 0)
-check('敌方二品放大敌方武智基础 ~7%', Math.abs(eBase7 / eBase0 - 1.07) < 0.02, (eBase7 / eBase0).toFixed(4))
+check('敌方二品：官阶走敌方 finalMult ~1.07', Math.abs(sidesRankE.enemy.finalMult - 1.07) < 1e-9, sidesRankE.enemy.finalMult)
+check('敌方二品：我方 finalMult 不受影响 =1', sidesRankE.ours.finalMult === 1, sidesRankE.ours.finalMult)
 
 console.log('\n通过 ' + pass + ' / 失败 ' + fail)
 process.exit(fail ? 1 : 0)
