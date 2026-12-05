@@ -56,6 +56,12 @@ function show(slots, label) {
   const om = (r.ours.total.min + r.ours.total.max) / 2
   const em = (r.enemy.total.max + r.enemy.total.min) / 2
   console.log('  我方', Math.round(om), '敌方', Math.round(em), '净差', Math.round(om - em))
+  let rw = 0
+  ;['front', 'mid', 'back'].forEach((k) => {
+    const o = r.ours.rows[k], e = r.enemy.rows[k]
+    if ((o.min + o.max) / 2 > (e.min + e.max) / 2) rw++
+  })
+  console.log('  三排多数', rw + ':' + (3 - rw), rw >= 2 ? '✅ 可战胜' : '⚠️ 落后')
   // 协同构成：确认阵容不只是单体数值堆叠，羁绊/阵营加成同样被采到
   const d = r.ours.detail || {}
   ;(d.eraBuffs || []).forEach((e) => console.log('  阵营：', e))

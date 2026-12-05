@@ -1913,6 +1913,16 @@ Page({
     const om = (c.ours.total.min + c.ours.total.max) / 2
     const em = (c.enemy.total.min + c.enemy.total.max) / 2
     const gap = Math.round(om - em)
+    // 胜负判定与实战一致：三排 2/3 多数制，总战力净差只是平局裁决，不当下风依据
+    const midv = (x) => (x.min + x.max) / 2
+    const rowDefs = [['front', '前'], ['mid', '中'], ['back', '后']]
+    let rowsWon = 0
+    const marks = []
+    rowDefs.forEach((it) => {
+      const win = midv(c.ours[it[0]]) > midv(c.enemy[it[0]])
+      if (win) rowsWon++
+      marks.push(it[1] + (win ? '✓' : '✗'))
+    })
     // 屏蔽面板：展示本次生成阵容里的具体卡（含「黄金甲·」等前缀），用户按卡屏蔽
     const uniqNames = []
     slots
@@ -1929,18 +1939,18 @@ Page({
     const focusPart = frRow
       ? '｜敌方重点排 ' + frRow.label + '（均值 ' + frRow.v + '），已优先针对'
       : ''
-    const head = gap > 0
-      ? '✅ 已找到可战胜敌方的阵容！'
-      : '⚠️ 仍处下风。若阵容里有你没有的英雄，点开「屏蔽英雄」标记后重试'
+    const head = rowsWon >= 2
+      ? '✅ 已找到可战胜敌方的阵容！三排 ' + rowsWon + ':' + (3 - rowsWon) + ' 领先（' + marks.join(' ') + '）'
+      : '⚠️ 三排 ' + rowsWon + ':' + (3 - rowsWon) + ' 落后（' + marks.join(' ') + '）。若阵容里有你没有的英雄，点开「屏蔽英雄」标记后重试'
     this.setData({
       genTip: head + focusPart +
         '（' + Math.max(1, Math.round(cost / 1000)) + 's · ' + job.stats.evals + ' 次评估）' +
         '｜我方 ' + Math.round(c.ours.total.min) + '~' + Math.round(c.ours.total.max) +
         ' vs 敌方 ' + Math.round(c.enemy.total.min) + '~' + Math.round(c.enemy.total.max) +
-        '，净胜差 ' + gap + ' · 神兽：' + (usedPet ? usedPet.name + ' ' + scope : '无') + (usedPet ? '（技能按该等级取档）' : ''),
+        '，总战力净差 ' + gap + '（胜负按三排多数）· 神兽：' + (usedPet ? usedPet.name + ' ' + scope : '无') + (usedPet ? '（技能按该等级取档）' : ''),
       genBanned: { ...gb, chips: chips },
     })
-    wx.showToast({ title: gap > 0 ? '已生成克制阵容' : '已生成（仍偏弱）', icon: 'none' })
+    wx.showToast({ title: rowsWon >= 2 ? '已生成克制阵容' : '已生成（三排落后）', icon: 'none' })
   },
   // ---------- 屏蔽没有的英雄并重试 ----------
   toggleBanPanel() {
@@ -2202,7 +2212,17 @@ Page({
   applyBattleRes(st) {
     const pct = (v) => Math.round(v * 1000) / 10
     const rows = (o) => `${o.front} / ${o.mid} / ${o.back}（合计 ${o.total}）`
+    // 三排胜率：每排我方赢下的场次占比（胜负=三排 2/3 多数制，总战力区间落后也能赢）
+    const rr = st.rowWinRates || { front: 0, mid: 0, back: 0 }
+    const fmt = (v) => Math.round(v * 100) + '%'
+    let maj = 0
+    const marks = [['front', '前'], ['mid', '中'], ['back', '后']].map((it) => {
+      const w = rr[it[0]] > 0.5
+      if (w) maj++
+      return it[1] + ' ' + fmt(rr[it[0]]) + (w ? '✓' : '✗')
+    })
     const lines = [
+      { k: '三排', c: maj >= 2 ? '#b03a2e' : '#3d6f8e', v: marks.join(' / '), r: `多数 ${maj}:${3 - maj}（胜负判定口径）` },
       { k: '我方', c: '#b03a2e', v: rows(st.ours), r: `区间 ${st.ours.min}~${st.ours.max}` },
       { k: '敌方', c: '#3d6f8e', v: rows(st.enemy), r: `区间 ${st.enemy.min}~${st.enemy.max}` },
     ]

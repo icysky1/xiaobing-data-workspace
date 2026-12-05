@@ -534,6 +534,11 @@ function runOnce(oursSide, enemySide, opt) {
   else if (ro.back < re.back) rowLose++
   res.rowWin = rowWin
   res.rowLose = rowLose
+  res.rowWins = {
+    front: ro.front > re.front ? 1 : 0,
+    mid: ro.mid > re.mid ? 1 : 0,
+    back: ro.back > re.back ? 1 : 0,
+  }
   if (rowWin > rowLose) res.winner = 'ours'
   else if (rowLose > rowWin) res.winner = 'enemy'
   else {
@@ -593,6 +598,7 @@ function createJob(opts) {
     n: 0, win: 0, lose: 0, draw: 0, fired: 0,
     solo: 0, soloOurs: 0,
     rowWinOurs: 0, rowWinEnemy: 0, rowDecided: 0,
+    rowRate: { front: 0, mid: 0, back: 0 },
     silencedOurs: 0, silencedEnemy: 0,
     startOurs: 0, startEnemy: 0,
     ours: { front: 0, mid: 0, back: 0, total: 0, min: Infinity, max: -Infinity },
@@ -623,6 +629,11 @@ function createJob(opts) {
       avgRowWinOurs: Math.round((acc.rowWinOurs / n) * 100) / 100,
       avgRowWinEnemy: Math.round((acc.rowWinEnemy / n) * 100) / 100,
       rowDecidedRate: acc.rowDecided / n,
+      rowWinRates: {
+        front: acc.rowRate.front / n,
+        mid: acc.rowRate.mid / n,
+        back: acc.rowRate.back / n,
+      },
       startOurs: Math.round(acc.startOurs / n),
       startEnemy: Math.round(acc.startEnemy / n),
       avgFired: Math.round((acc.fired / n) * 10) / 10,
@@ -648,6 +659,11 @@ function createJob(opts) {
       }
       acc.rowWinOurs += r.rowWin || 0
       acc.rowWinEnemy += r.rowLose || 0
+      if (r.rowWins) {
+        acc.rowRate.front += r.rowWins.front
+        acc.rowRate.mid += r.rowWins.mid
+        acc.rowRate.back += r.rowWins.back
+      }
       if ((r.rowWin || 0) !== (r.rowLose || 0)) acc.rowDecided++
       acc.fired += r.fired
       acc.silencedOurs += r.silencedOurs
