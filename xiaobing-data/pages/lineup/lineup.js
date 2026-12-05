@@ -342,7 +342,10 @@ function parseSel(scopePart) {
   // 拥有"XX"技能的英雄（军师技系列：龙胆/统帅/涅槃/隐刃等，按英雄技能名判定）
   const km = scopePart.match(/拥有[“"']?([^”"'：:的]{1,6})[”"']?(?:技能)?的英雄/)
   if (km) return { kind: 'skillName', sname: km[1], gender }
-  if (/同位置/.test(scopePart)) return { kind: 'holderRow', gender }
+  // 人数最多的阵营（神兽技：婴啼摄魂/洪泉烈焰类；目标侧阵营数在 resolvePool 里按 findMainEra 口径算）
+  if (/人数最多的阵营/.test(scopePart)) return { kind: 'eraMax', gender }
+  // 同位置/同排 = 持有者所在排（英雄或神兽）
+  if (/同位置|同排/.test(scopePart)) return { kind: 'holderRow', gender }
   if (/全体|全军|所有/.test(scopePart)) return { kind: 'all', gender }
   if (gender !== null) return { kind: 'gender', g: gender }
   if (row) return { kind: 'row', row }
@@ -453,7 +456,20 @@ function resolvePool(eff, units, holderUnit) {
   }
   const byRow = (arr) => (sel.row ? arr.filter((u) => u.row === sel.row) : arr)
   if (sel.kind === 'self') return { pool: holderUnit ? [holderUnit] : [], scale: 1 }
-  if (sel.kind === 'holderRow') return { pool: gf(holderUnit && holderUnit.kind === 'hero' ? heroes.filter((u) => u.row === holderUnit.row) : heroes), scale: 1 }
+  if (sel.kind === 'holderRow') return { pool: gf(holderUnit ? heroes.filter((u) => u.row === holderUnit.row) : heroes), scale: 1 }
+  // 人数最多的阵营（客户端 findMainEra 口径）：巅峰并入最大的非巅峰阵营；平局按号位顺序先到先得。
+  // units 已是受击侧单位（own 效果传我方、enemy 效果传敌方），阵营数按受击侧算。
+  if (sel.kind === 'eraMax') {
+    const rawEra = {}
+    heroes.forEach((u) => { if (u.era) (rawEra[u.era] = rawEra[u.era] || []).push(u) })
+    const names = Object.keys(rawEra)
+    if (!names.length) return { pool: [], scale: 1 }
+    let main = null
+    names.forEach((e) => { if (e !== '巅峰' && (main === null || rawEra[e].length > rawEra[main].length)) main = e })
+    if (main === null) main = names[0]
+    const pool0 = rawEra[main].concat(main !== '巅峰' ? (rawEra['巅峰'] || []) : [])
+    return { pool: gf(pool0), scale: 1 }
+  }
   if (sel.kind === 'all') return { pool: gf(eff.includePet ? units : heroes), scale: 1 }
   if (sel.kind === 'row') return { pool: gf(heroes.filter((u) => u.row === sel.row)), scale: 1 }
   // 号位 → 槽位（号位 1/4/7…=前排、2/5/8…=中排、3/6/9…=后排）

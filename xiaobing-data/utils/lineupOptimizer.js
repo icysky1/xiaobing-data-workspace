@@ -468,9 +468,35 @@ function createJob(opts) {
   })
   Object.keys(eras).forEach((era) => skeletons.push(eraSkeleton(era)))
   skeletons.push(bondSkeleton())
+  // 镜像骨架：众生平等把英雄拉平后，敌方摆出来的阵容本身就是一套经过验证的强阵；
+  // 用同款英雄反打（我方兽换成自己的、站位照抄）是稳定的强起点。
+  // 兽放敌方兽的同一格（前排为主），16 名英雄一个不少地照抄
+  {
+    const mir = new Array(18).fill(null)
+    let mirN = 0
+    const seenM = {}
+    let foePetIdx = -1
+    enemySlots.forEach((s, i) => {
+      const u = s.unit
+      if (!u) return
+      if (u.kind === 'pet') { foePetIdx = i; return }
+      const h = heroesMap[u.id]
+      if (!h || seenM[baseName(h.name)]) return
+      if (bannedNames[h.name]) return
+      seenM[baseName(h.name)] = 1
+      mir[i] = h
+      mirN++
+    })
+    if (pet && mirN >= 8) {
+      // 敌方兽位通常空着（就是兽摆的格），直接占用；被占时退回骨架默认兽位
+      const pi = foePetIdx >= 0 && !mir[foePetIdx] ? foePetIdx : PET_SLOT
+      mir[pi] = pet
+      skeletons.unshift(mir)
+    }
+  }
 
   // ---------- 状态 ----------
-  let phase = 'greedy'
+  let phase = 'seeds'
   let state = new Array(18).fill(null)
   if (pet) state[PET_SLOT] = pet
   let cur = null
@@ -597,7 +623,9 @@ function createJob(opts) {
   }
 
   function enterPetSweep() {
-    if (sweepPets.length <= 1 || !bestState) {
+    // 单兽也要精扫：骨架把兽固定在 PET_SLOT（中排），而继承型兽（同排英雄武智和×系数）
+    // 往往放前排收益最大（武力×1.5）——不放扫就永远锁死在骨架格，只能靠退火 8% 的随机挪兽碰运气
+    if (!bestState || !sweepPets.length) {
       finished = true
       return
     }
@@ -676,6 +704,34 @@ function createJob(opts) {
     if (finished) return doneResult()
     while (!finished && Date.now() - t0 < budgetMs) {
       if (truncated) { finished = true; break }
+
+      // 骨架竞赛：先评估全部种子骨架（镜像/数值贪心/协同/各阵营/羁绊），最好的作为
+      // bestVal 起跑——贪心逐格填出的解只有在超过它时才会接管 bestState。
+      // 兽位是骨架胜负手：继承型兽放前排常远优于骨架默认位（前排武力×1.5），
+      // 每副骨架额外评「兽@前排12」「兽@后排5」两个变体，取最优入赛
+      if (phase === 'seeds') {
+        if (ski >= skeletons.length) { phase = 'greedy'; continue }
+        const st = skeletons[ski]
+        ski++
+        let bv = evaluate(st)
+        let bs = st
+        const pi = pet ? st.indexOf(pet) : -1
+        if (pi > 0) {
+          ;[12, 5].forEach((j) => {
+            if (j === pi) return
+            const st2 = st.slice()
+            st2[pi] = st2[j]
+            st2[j] = pet
+            const v2 = evaluate(st2)
+            if (v2.score > bv.score) { bv = v2; bs = st2 }
+          })
+        }
+        if (!bestVal || bv.score > bestVal.score) {
+          bestVal = bv
+          bestState = bs.slice()
+        }
+        continue
+      }
 
       if (phase === 'greedy') {
         if (gi >= GREEDY_SLOTS.length) {
