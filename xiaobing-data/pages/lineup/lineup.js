@@ -1366,6 +1366,9 @@ Page({
     myCode: '',
     myCodeTip: '',
     myCodeCount: '',
+    // 我方阵容码导入（与敌方导入同一套解析）
+    ourCodeText: '',
+    ourCodeTip: '',
     genRunning: false,
     genProgress: '',
     genTip: '',
@@ -1491,46 +1494,9 @@ Page({
   },
 
   // ---------- 阵容码导入（敌方） ----------
-  onCodeInput(e) {
-    const text = e.detail.value || ''
-    this.setData({ codeText: text })
-    // 粘贴/输入后自动解析：检测到完整的合法阵容码就直接摆图，无需再点「导入」
-    const t = text.trim()
-    if (t.length < 12 || t.slice(0, 2) !== 'Z3') return
-    try {
-      formationCode.decode(t)
-    } catch (err) {
-      return // 还在输入中或码有误，等用户点「导入」再给报错
-    }
-    if (t === this._lastAutoCode) return
-    this._lastAutoCode = t
-    this.importCode()
-  },
-  clearCode() {
-    this._lastAutoCode = ''
-    this.setData({ codeText: '', codeTip: '' })
-  },
-  pasteCode() {
-    wx.getClipboardData({
-      success: (r) => {
-        const text = (r.data || '').trim()
-        if (!text) return wx.showToast({ title: '剪贴板是空的', icon: 'none' })
-        this.setData({ codeText: text })
-        this.importCode()
-      },
-      fail: () => wx.showToast({ title: '读取剪贴板失败', icon: 'none' }),
-    })
-  },
-  importCode() {
-    const text = this.data.codeText
-    if (!text) return wx.showToast({ title: '先粘贴阵容码', icon: 'none' })
-    let d
-    try {
-      d = formationCode.decode(text)
-    } catch (err) {
-      this.setData({ codeTip: '❌ ' + err.message })
-      return wx.showToast({ title: err.message, icon: 'none' })
-    }
+  // 阵容码解析公共逻辑：decode → 按 row/col 摆格；成功返回 { slots, missing, heroCnt, petCnt }，失败抛错
+  parseCodeSlots(text) {
+    const d = formationCode.decode(text)
     const slots = makeSlots()
     const missing = []
     let heroCnt = 0, petCnt = 0
@@ -1548,22 +1514,100 @@ Page({
         heroCnt++
       }
     })
-    if (heroCnt > 16) {
-      const tip = '该码含 ' + heroCnt + ' 名武将，超过上限 16'
-      this.setData({ codeTip: '❌ ' + tip })
-      return wx.showToast({ title: tip, icon: 'none' })
+    if (heroCnt > 16) throw new Error('该码含 ' + heroCnt + ' 名武将，超过上限 16')
+    if (!heroCnt && !petCnt) throw new Error('阵容码里没有任何可识别单位')
+    return { slots: slots, missing: missing, heroCnt: heroCnt, petCnt: petCnt }
+  },
+  // 阵容码输入通用：记录输入 + 检测到完整合法码后自动导入（marker 区分我方/敌方）
+  onCodeTextSide(side, text) {
+    this.setData({ [side === 'ours' ? 'ourCodeText' : 'codeText']: text })
+    const t = text.trim()
+    if (t.length < 12 || t.slice(0, 2) !== 'Z3') return
+    try {
+      formationCode.decode(t)
+    } catch (err) {
+      return // 还在输入中或码有误，等用户点「导入」再给报错
     }
-    if (!heroCnt && !petCnt) {
-      this.setData({ codeTip: '❌ 阵容码里没有任何可识别单位' })
-      return
+    const mark = side === 'ours' ? '_lastAutoCodeOurs' : '_lastAutoCode'
+    if (t === this[mark]) return
+    this[mark] = t
+    if (side === 'ours') this.importOurCode()
+    else this.importCode()
+  },
+  onCodeInput(e) {
+    this.onCodeTextSide('enemy', e.detail.value || '')
+  },
+  onOurCodeInput(e) {
+    this.onCodeTextSide('ours', e.detail.value || '')
+  },
+  clearCode() {
+    this._lastAutoCode = ''
+    this.setData({ codeText: '', codeTip: '' })
+  },
+  clearOurCode() {
+    this._lastAutoCodeOurs = ''
+    this.setData({ ourCodeText: '', ourCodeTip: '' })
+  },
+  pasteCode() {
+    wx.getClipboardData({
+      success: (r) => {
+        const text = (r.data || '').trim()
+        if (!text) return wx.showToast({ title: '剪贴板是空的', icon: 'none' })
+        this.setData({ codeText: text })
+        this.importCode()
+      },
+      fail: () => wx.showToast({ title: '读取剪贴板失败', icon: 'none' }),
+    })
+  },
+  pasteOurCode() {
+    wx.getClipboardData({
+      success: (r) => {
+        const text = (r.data || '').trim()
+        if (!text) return wx.showToast({ title: '剪贴板是空的', icon: 'none' })
+        this.setData({ ourCodeText: text })
+        this.importOurCode()
+      },
+      fail: () => wx.showToast({ title: '读取剪贴板失败', icon: 'none' }),
+    })
+  },
+  importCode() {
+    const text = this.data.codeText
+    if (!text) return wx.showToast({ title: '先粘贴阵容码', icon: 'none' })
+    let r
+    try {
+      r = this.parseCodeSlots(text)
+    } catch (err) {
+      this.setData({ codeTip: '❌ ' + err.message })
+      return wx.showToast({ title: err.message, icon: 'none' })
     }
-    this.model.enemy.slots = slots
-    if (this.data.side === 'enemy') this.setData({ board: withSlotNo(slots) })
+    this.model.enemy.slots = r.slots
+    if (this.data.side === 'enemy') this.setData({ board: withSlotNo(r.slots) })
     this.recalc()
     saveModel(this.model)
-    const tip = '✅ 已导入 ' + heroCnt + ' 英雄 + ' + petCnt + ' 神兽' +
-      (missing.length ? '；' + missing.length + ' 个新卡不在当前数据包，已跳过（' + missing.join('、') + '）' : '')
+    const tip = '✅ 已导入 ' + r.heroCnt + ' 英雄 + ' + r.petCnt + ' 神兽' +
+      (r.missing.length ? '；' + r.missing.length + ' 个新卡不在当前数据包，已跳过（' + r.missing.join('、') + '）' : '')
     this.setData({ codeTip: tip })
+    wx.showToast({ title: '导入成功', icon: 'success' })
+  },
+  // 我方导入：与敌方同一套解析，导入后自动刷新我方阵容码展示
+  importOurCode() {
+    const text = this.data.ourCodeText
+    if (!text) return wx.showToast({ title: '先粘贴阵容码', icon: 'none' })
+    let r
+    try {
+      r = this.parseCodeSlots(text)
+    } catch (err) {
+      this.setData({ ourCodeTip: '❌ ' + err.message })
+      return wx.showToast({ title: err.message, icon: 'none' })
+    }
+    this.model.ours.slots = r.slots
+    if (this.data.side === 'ours') this.setData({ board: withSlotNo(r.slots) })
+    this.recalc()
+    saveModel(this.model)
+    this.refreshMyCode()
+    const tip = '✅ 已导入 ' + r.heroCnt + ' 英雄 + ' + r.petCnt + ' 神兽' +
+      (r.missing.length ? '；' + r.missing.length + ' 个新卡不在当前数据包，已跳过（' + r.missing.join('、') + '）' : '')
+    this.setData({ ourCodeTip: tip })
     wx.showToast({ title: '导入成功', icon: 'success' })
   },
 
@@ -1819,11 +1863,16 @@ Page({
       })
     const gb = this.data.genBanned
     const chips = uniqNames.map((n) => ({ name: n, banned: gb.names.indexOf(n) >= 0 }))
+    // 敌方重点排（战力最高一排）：生成时已围绕它优先落子
+    const frRow = ((job.stats && job.stats.enemyRows) || []).filter((x) => x.row === job.focusRow)[0]
+    const focusPart = frRow
+      ? '｜敌方重点排 ' + frRow.label + '（均值 ' + frRow.v + '），已优先针对'
+      : ''
     const head = gap > 0
       ? '✅ 已找到可战胜敌方的阵容！'
       : '⚠️ 仍处下风。若阵容里有你没有的英雄，点开「屏蔽英雄」标记后重试'
     this.setData({
-      genTip: head +
+      genTip: head + focusPart +
         '（' + Math.max(1, Math.round(cost / 1000)) + 's · ' + job.stats.evals + ' 次评估）' +
         '｜我方 ' + Math.round(c.ours.total.min) + '~' + Math.round(c.ours.total.max) +
         ' vs 敌方 ' + Math.round(c.enemy.total.min) + '~' + Math.round(c.enemy.total.max) +

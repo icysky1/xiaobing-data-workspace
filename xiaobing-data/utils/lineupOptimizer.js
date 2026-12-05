@@ -24,6 +24,21 @@ function baseName(n) {
 function avg(v) {
   return v && v.length ? (v[0] + v[1]) / 2 : 0
 }
+// 区间对象（{min,max}）取均值
+function avgR(x) {
+  return x && x.min !== undefined ? (x.min + x.max) / 2 : 0
+}
+// 英雄技能文案是否直接作用于某一排（削弱敌方该排 +2 / 增益我方该排 +1）
+const ZH_ROW = { front: '前排', mid: '中排', back: '后排' }
+function rowHit(h, row) {
+  const zh = ZH_ROW[row]
+  if (!zh) return 0
+  const d = (h.skill && h.skill.desc) || ''
+  let s = 0
+  if (new RegExp('(敌军|敌方)[^。；]{0,24}' + zh).test(d)) s += 2
+  if (new RegExp('(我军|我方)[^。；]{0,24}' + zh).test(d)) s += 1
+  return s
+}
 
 function createJob(opts) {
   const calcAll = opts.calcAll
@@ -47,6 +62,24 @@ function createJob(opts) {
 
   const enemyModel = { slots: enemySlots }
   const cardCache = {}
+
+  // ---------- 敌方三排战力分析 → 重点排 ----------
+  // 敌方战力最高的一排是它的"输出核心"，克制生成围绕该排优先落子：
+  // 填位顺序让该排提前、短名单把技能直接作用于该排的英雄排到最前。
+  // 最终好坏仍由全量模拟的净胜差裁决，这里只是搜索引导。
+  let focusRow = null
+  let enemyRows = null
+  try {
+    const er = calcAll({ ours: { slots: makeSlots() }, enemy: enemyModel }).enemy.rows
+    enemyRows = [
+      { row: 'front', label: '前排', v: Math.round(avgR(er.front)) },
+      { row: 'mid', label: '中排', v: Math.round(avgR(er.mid)) },
+      { row: 'back', label: '后排', v: Math.round(avgR(er.back)) },
+    ].sort((a, b) => b.v - a.v)
+    if (enemyRows[0].v > 0) focusRow = enemyRows[0].row
+  } catch (e) {
+    focusRow = null
+  }
 
   // ---------- 候选池：排除 NPC/神话系与被屏蔽英雄，同名（含进化卡）取品质最高的一张 ----------
   const bestByName = {}
@@ -87,6 +120,15 @@ function createJob(opts) {
     mid: uniq(byMid.slice(0, 14).concat(utilList)),
     back: uniq(byBack.slice(0, 14).concat(utilList)),
   }
+  // 重点排短名单：技能直接作用于该排（压制敌排/增益我排）的英雄排到最前，
+  // 并扩容短名单——骨架、精修、退火、随机换人都会用到这张表
+  if (focusRow) {
+    const focusFirst = scored
+      .filter((x) => rowHit(x.h, focusRow) > 0)
+      .sort((a, b) => (rowHit(b.h, focusRow) - rowHit(a.h, focusRow)) || ((b.f + b.i) - (a.f + a.i)))
+      .map((x) => x.h)
+    SHORT[focusRow] = uniq(focusFirst.concat(SHORT[focusRow]))
+  }
 
   // ---------- 评估 ----------
   const stats = { evals: 0, pass: 0, stage: '准备' }
@@ -114,12 +156,15 @@ function createJob(opts) {
     return { score: om - em, ours: om, enemy: em }
   }
 
-  // ---------- 骨架构造：后排(智) → 前排(武) → 中排(综合) ----------
-  const FILL_ORDER = [
-    ['back', ROWS.back.slice(0, QUOTA.back)],
-    ['front', ROWS.front.slice(0, QUOTA.front)],
-    ['mid', ROWS.mid.filter((i) => i !== PET_SLOT).slice(0, QUOTA.mid)],
-  ]
+  // ---------- 骨架构造：后排(智) → 重点排 → 其余 ----------
+  // 后排仍最先（军师技归属靠后排智力）；敌方重点排紧随其后优先补强
+  const ROW_SLOTS = {
+    back: ROWS.back.slice(0, QUOTA.back),
+    front: ROWS.front.slice(0, QUOTA.front),
+    mid: ROWS.mid.filter((i) => i !== PET_SLOT).slice(0, QUOTA.mid),
+  }
+  const rowOrder = focusRow === 'mid' ? ['back', 'mid', 'front'] : ['back', 'front', 'mid']
+  const FILL_ORDER = rowOrder.map((row) => [row, ROW_SLOTS[row]])
   const GREEDY_SLOTS = []
   FILL_ORDER.forEach((it) => it[1].forEach((slot) => GREEDY_SLOTS.push(slot)))
 
@@ -547,6 +592,8 @@ function createJob(opts) {
     poolSize: scored.length,
     candidateCount: Object.keys(bestByName).length,
     candidateCards: Object.keys(bestByName).map((bn) => bestByName[bn].name),
+    focusRow: focusRow,
+    enemyRows: enemyRows,
     isTruncated: function () { return truncated },
   }
 }

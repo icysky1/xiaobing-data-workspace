@@ -266,7 +266,7 @@
   </block>
 </view>
 
-<!-- 我方阵容码生成 -->
+<!-- 我方阵容码生成 / 导入 -->
 <view wx:if="{{side === 'ours'}}" class="card code-card">
   <view class="lab">🔑 我方阵容码 · 复制到游戏一键复刻站位</view>
   <view wx:if="{{myCode}}" class="code-out">
@@ -278,6 +278,17 @@
     <view class="code-btn" bindtap="refreshMyCode">↻ 重新生成</view>
   </view>
   <view wx:if="{{myCodeTip}}" class="code-tip">{{myCodeTip}}</view>
+  <view class="sect">📥 导入我方阵容码 · 粘贴后自动解析并摆满我方 18 格</view>
+  <view class="code-row">
+    <input class="code-input" placeholder="粘贴 Z3 开头的阵容码" placeholder-class="code-ph" value="{{ourCodeText}}" bindinput="onOurCodeInput" confirm-type="done" bindconfirm="importOurCode" />
+    <view class="code-btn main" bindtap="importOurCode">导入</view>
+  </view>
+  <view class="code-actions">
+    <view class="code-btn" bindtap="pasteOurCode">📋 从剪贴板粘贴</view>
+    <view class="code-btn ghost" bindtap="clearOurCode">清空</view>
+  </view>
+  <view wx:if="{{ourCodeTip}}" class="code-tip">{{ourCodeTip}}</view>
+  <view class="code-hint dim">可直接导入自己的游戏阵容码，再点「生成克制阵容」以它为底优化；布阵后上方会自动生成新的阵容码。</view>
 </view>
 
 <!-- 敌方阵容码导入 -->

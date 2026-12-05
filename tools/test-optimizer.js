@@ -3,7 +3,15 @@ const fs = require('fs')
 const path = require('path')
 const Module = require('module')
 global.Page = () => {}
-global.wx = { setStorageSync() {}, getStorageSync() { return null } }
+global.wx = { setStorageSync() {}, getStorageSync() { return '' } }
+global.getApp = () => ({ globalData: { publicConfig: {} } })
+// 云 SDK 存根（cloud.js → settings.js 依赖链）
+const cloudPath = path.join(__dirname, '..', 'xiaobing-data/utils/cloud.js')
+const cm = new Module(cloudPath)
+cm.filename = cloudPath
+cm.loaded = true
+cm.exports = { cloud: {}, publicConfig: {} }
+require.cache[cloudPath] = cm
 const ROOT = path.join(__dirname, '..')
 const LP = path.join(ROOT, 'xiaobing-data/pages/lineup/lineup.js')
 const m = new Module('t')
@@ -58,6 +66,7 @@ const job = opt.createJob({
   calcAll: L.calcAll, makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
   heroesMap: L.heroesMap, enemySlots: enemy, pet: petByName['鸣蛇'], allowEvolution: true, maxEvals: 2500,
 })
+console.log('敌方三排战力：', job.enemyRows.map((x) => x.label + '=' + x.v).join(' '), '→ 重点排：', job.focusRow)
 const t0 = Date.now()
 let r
 do { r = job.step(200) } while (!r.done && Date.now() - t0 < 60000)
