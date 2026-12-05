@@ -18,6 +18,20 @@
 .side-tab.ours.on { background: linear-gradient(180deg, #6fae8f, #5f8d7c); color: #fff; border-color: #4e7a68; }
 .side-tab.enemy.on { background: linear-gradient(180deg, #c07a5a, #a05844); color: #fff; border-color: #8a4634; }
 
+/* 推演免责说明（页面顶部，显著） */
+.sim-notice {
+  margin-bottom: 14rpx;
+  padding: 16rpx 20rpx;
+  font-size: 26rpx;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+  color: #8a5a1f;
+  background: #fff3d6;
+  border: 3rpx dashed #d8a24a;
+  border-radius: 12rpx;
+}
+
 /* 布阵图 */
 .board {
   background: linear-gradient(180deg, #527e6e 0%, #5f8d7c 55%, #6fae8f 100%);

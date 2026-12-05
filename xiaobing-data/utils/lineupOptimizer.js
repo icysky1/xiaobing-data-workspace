@@ -220,6 +220,9 @@ function createJob(opts) {
     const dpT = dp.front + dp.mid + dp.back + dp.all
     return {
       h: h, f: f, i: i, syn: syn, dp: dp, dpT: dpT,
+      // 站位敏感：技能价值依赖释放时机/所处号位（引擎按号位 1→18 交替结算，
+      // 出手前被沉默者技能全废——孟姜女类「技能无效」放靠前位号才能封住敌方）
+      ps: /技能无效|下一位置|同位置|同号位|号位|必定出战/.test(desc),
       // 减益价值不直接进排序键（会挤占数值型候选、消耗预算），
       // 通过 util 入围 + 重点排平手裁决 + 退火全库采样生效
       front: f * (1 + syn) * 1.5,
@@ -258,6 +261,9 @@ function createJob(opts) {
       .map((x) => x.h)
     SHORT[focusRow] = uniq(focusFirst.concat(SHORT[focusRow]))
   }
+  // 站位敏感英雄 id 集（对位精修阶段用）
+  const psIds = {}
+  scored.forEach((x) => { if (x.ps) psIds[x.h.id] = 1 })
 
   // ---------- 评估 ----------
   const stats = { evals: 0, pass: 0, stage: '准备' }
@@ -490,11 +496,16 @@ function createJob(opts) {
   let bestPetVal = null
   let bestPetState = null
   let bestPet = null
-  // 候选兽很多时的粗筛（每只先试 1 次，取前 PET_SCREEN_TOP 只再全格精扫）
+  // 神兽粗筛：每只候选兽只在当前神兽格试 1 次，取前 N 名进精扫
   let psScreenIdx = 0
   let psScored = []
   let psScreened = false
   let sweepPets = petList
+  // 对位精修：站位敏感英雄逐个换位（含与空位互换），评估取最优
+  let prMoves = []
+  let prIdx = 0
+  let prBestVal = null
+  let prBestState = null
 
   // 当前状态里神兽所在的格子（没有就返回第一个空格）
   function petSlotOf(st) {
@@ -598,6 +609,38 @@ function createJob(opts) {
     bestPet = null
     budgetBonus = sweepPets.length * 18 + 40
     stats.stage = '神兽择优'
+  }
+
+  // 对位精修：站位敏感英雄（技能无效/下一位置/同位置/号位/必定出战）逐个换位评估。
+  // 引擎按号位 1→18 交替结算、出手前被沉默者技能全废——同一英雄放不同号位价值不同
+  // （孟姜女类「技能无效」放靠前位号才能在敌方出手前封锁；下一位置/同位置类要抢对位格）
+  function enterPosRefine() {
+    if (!bestState) {
+      finished = true
+      return
+    }
+    prMoves = []
+    const psPos = []
+    for (let i = 0; i < 18; i++) {
+      const u = bestState[i]
+      if (u && !isPet(u) && psIds[u.id]) psPos.push(i)
+    }
+    psPos.forEach((i) => {
+      for (let j = 0; j < 18; j++) {
+        if (j === i || isPet(bestState[j])) continue
+        prMoves.push({ a: i, b: j })
+      }
+    })
+    if (!prMoves.length) {
+      enterPetPhase()
+      return
+    }
+    prIdx = 0
+    prBestVal = null
+    prBestState = null
+    budgetBonus += prMoves.length + 10
+    phase = 'posrefine'
+    stats.stage = '对位精修'
   }
 
   // 进入神兽阶段：候选过多先粗筛（每只 1 次评估），否则直接全格精扫
@@ -716,7 +759,7 @@ function createJob(opts) {
         const mv = randomMove()
         if (!mv) {
           noMove++
-          if (noMove > 300) enterPetPhase()
+          if (noMove > 300) enterPosRefine()
           continue
         }
         noMove = 0
@@ -733,7 +776,33 @@ function createJob(opts) {
           }
         }
         temp = Math.max(1, temp * 0.996)
-        if (stats.evals >= maxEvals * 0.98) enterPetPhase()
+        if (stats.evals >= maxEvals * 0.98) enterPosRefine()
+        continue
+      }
+
+      // 对位精修：站位敏感英雄逐个换位（与占用格/空位互换），评估取最优后进入神兽阶段
+      if (phase === 'posrefine') {
+        if (prIdx >= prMoves.length) {
+          if (prBestState && prBestVal && prBestVal.score > bestVal.score) {
+            bestVal = prBestVal
+            bestState = prBestState.slice()
+          }
+          state = bestState.slice()
+          cur = bestVal
+          enterPetPhase()
+          continue
+        }
+        stats.stage = '对位精修 ' + prIdx + '/' + prMoves.length
+        const mv = prMoves[prIdx++]
+        const st = bestState.slice()
+        const tmp = st[mv.a]
+        st[mv.a] = st[mv.b]
+        st[mv.b] = tmp
+        const v = evaluate(st)
+        if (!prBestVal || v.score > prBestVal.score) {
+          prBestVal = v
+          prBestState = st
+        }
         continue
       }
 

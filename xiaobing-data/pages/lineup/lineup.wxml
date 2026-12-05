@@ -1,3 +1,4 @@
+<view class="sim-notice">⚠️ 由于技能的随机性，推演结果仅供参考，不保证与实战一致</view>
 <view class="card">
   <!-- 我方 / 敌方 切换 -->
   <view class="side-tabs">
