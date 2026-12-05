@@ -74,15 +74,23 @@ function createJob(opts) {
   const petList = (opts.pets && opts.pets.length ? opts.pets.slice() : (pet ? [pet] : []))
   if (pet && petList.indexOf(pet) < 0) petList.unshift(pet)
   const isPet = (u) => !!u && petList.indexOf(u) >= 0
+  // 搜索路径专用随机流（独立于战斗采样的种子）：
+  // evaluate 里的 Math.random 只在战斗模拟期间被临时替换（保护采样可复现），
+  // 而 randomMove/退火用的全局 Math.random 从未固定 → 每次生成阵容都不同、
+  // 胜率在 47%~92% 剧烈波动，运气差就掉到 50% 以下被误判「找不到可胜阵容」。
+  // 这里用「敌方阵容 + 选定神兽」派生固定种子，让整次生成完全可复现。
+  const searchSeed = hashSlots((enemySlots || []).concat(pet ? [pet] : []))
+  const rng = mulberry32(searchSeed)
   let budgetBonus = 0
   const allowEvo = opts.allowEvolution !== false
   // 用户屏蔽的英雄：按精确卡名屏蔽（如「黄金甲·精卫」），不影响同武将的其他卡（如基础「精卫」）
   const bannedNames = {}
   ;(opts.bannedNames || []).forEach((n) => { if (n) bannedNames[n] = 1 })
-  // 2026-12-06 克制阵容必须区别于敌方：自动把敌方在阵英雄排除出我方候选池。
-  // 众生平等口径下「照抄敌方」恰好是静态净差最优，且镜像骨架原本排在种子最前，
-  // 导致每次生成都收敛到「除神兽外与敌方逐号位相同」的镜像，而非真正的克制阵容。
-  // 排除后镜像骨架因 mirN<8 自动失效，搜索被迫用差异化英雄去针对敌方。
+  // 自动排除敌方在阵英雄（默认开启，供旧镜像基准等场景用）。
+  // 2026-12-06 用户定案：生成克制阵容时【不启用】此排除（页面传 excludeEnemyHeroes:false）——
+  // 镜像是被允许的，只是不要一味镜像；一刀切排除会把「用敌方同款英雄拼更强组合」的正解也禁掉
+  // （Z37 敌方：排除后仅 53% 临界被判找不到，放开后 85%）。动态评估会择优，实测同号位仅 8~13/16，
+  // 并非逐号位照抄。保留此开关仅供回归基准测试用，默认行为不变。
   if (opts.excludeEnemyHeroes !== false && enemySlots) {
     enemySlots.forEach((s) => {
       const u = s && s.unit
@@ -590,19 +598,19 @@ function createJob(opts) {
     const occupied = []
     for (let i = 0; i < 18; i++) if (state[i] && !isPet(state[i])) occupied.push(i)
     if (!occupied.length) return null
-    const r = Math.random()
+    const r = rng()
     if (r < 0.7) {
-      const i = occupied[(Math.random() * occupied.length) | 0]
+      const i = occupied[(rng() * occupied.length) | 0]
       const row = ROW_OF[i]
-      const wide = Math.random() < 0.2
+      const wide = rng() < 0.2
       const list = wide ? (row === 'front' ? byFront : row === 'mid' ? byMid : byBack) : (SHORT[row] || [])
       const pool = list.filter((h) => !used[baseName(h.name)])
       if (!pool.length) return null
-      return { type: 'hero', i: i, unit: pool[(Math.random() * pool.length) | 0] }
+      return { type: 'hero', i: i, unit: pool[(rng() * pool.length) | 0] }
     }
     if (r < 0.85) {
-      const a = occupied[(Math.random() * occupied.length) | 0]
-      const b = occupied[(Math.random() * occupied.length) | 0]
+      const a = occupied[(rng() * occupied.length) | 0]
+      const b = occupied[(rng() * occupied.length) | 0]
       if (a === b) return null
       const st = state.slice()
       const tmp = st[a]
@@ -611,11 +619,11 @@ function createJob(opts) {
       return { type: 'swap', a: a, b: b }
     }
     if (r < 0.93 && pet) {
-      return { type: 'pet', j: (Math.random() * 18) | 0 }
+      return { type: 'pet', j: (rng() * 18) | 0 }
     }
     const nullIdx = state.indexOf(null)
     if (nullIdx < 0) return null
-    return { type: 'null', j: (Math.random() * 18) | 0 }
+    return { type: 'null', j: (rng() * 18) | 0 }
   }
 
   function usedNames() {
@@ -869,7 +877,7 @@ function createJob(opts) {
         if (!st) continue
         const v = evaluate(st)
         const delta = v.score - cur.score
-        if (delta >= 0 || Math.random() < Math.exp(delta / temp)) {
+        if (delta >= 0 || rng() < Math.exp(delta / temp)) {
           state = st
           cur = v
           if (v.score > bestVal.score) {
