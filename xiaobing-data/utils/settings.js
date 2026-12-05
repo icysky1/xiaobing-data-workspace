@@ -1,6 +1,10 @@
 const { cloud } = require('./cloud')
 
+// 站点设置缓存：30 秒 TTL。模块级 Promise 缓存若永不过期，预览面板恢复旧会话时
+// 会一直读到后台保存前的旧数据（如「众生平等模拟仅管理员可见」），导致入口消失。
+const CACHE_TTL = 30 * 1000
 let cache = null
+let cacheAt = 0
 let ownerCache = null
 
 const ALIAS = { 阵容模拟器: '众生平等模拟' }
@@ -27,7 +31,8 @@ function normalize(raw) {
 
 // 读取站点设置（公开读，全员可用）
 function getSiteSettings() {
-  if (cache) return cache
+  if (cache && Date.now() - cacheAt < CACHE_TTL) return cache
+  cacheAt = Date.now()
   cache = cloud.database
     .from('settings')
     .select('value')
@@ -102,6 +107,7 @@ function canViewModule(title) {
 // 后台保存后清除缓存，让下次读取拿到最新
 function invalidateSettings() {
   cache = null
+  cacheAt = 0
 }
 
 module.exports = { getSiteSettings, isAdminUser, canViewModule, invalidateSettings }
