@@ -173,6 +173,13 @@
 .red { color: #b03a2e; }
 .f-line { margin-top: 8rpx; }
 .f-name { color: #4e7a68; font-weight: 600; }
+/* 羁绊按英雄分组 */
+.fh-hero { display: flex; align-items: center; gap: 10rpx; margin-top: 16rpx; padding: 8rpx 10rpx; background: #eef4ef; border-radius: 8rpx; }
+.fh-row { font-size: 18rpx; color: #8a7a63; background: #e0e8e1; border-radius: 6rpx; padding: 2rpx 6rpx; }
+.fh-name { font-size: 24rpx; font-weight: 700; color: #3f5f4f; }
+.fh-cf { font-size: 18rpx; color: #fff; background: #b03a2e; border-radius: 6rpx; padding: 2rpx 8rpx; }
+.fh-cnt { font-size: 20rpx; color: #8a7a63; margin-left: auto; }
+.fh-item { padding-left: 20rpx; font-size: 23rpx; }
 .sect { margin-top: 10rpx; font-size: 24rpx; color: #8a7a63; font-weight: 600; }
 .b-line { font-size: 24rpx; color: #4a3b2a; line-height: 1.7; padding-left: 8rpx; }
 

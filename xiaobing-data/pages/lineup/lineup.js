@@ -702,7 +702,7 @@ function collectSide(slots, petLv, rankPct, rankInBase) {
   })
   const heroUnits = units.filter((u) => u.kind === 'hero')
   const effects = []
-  const detail = { fetters: [], eraBuffs: [], eraSkills: [], skillLabels: [], petLabels: [], petSkillTiers: [], petLv: 0, petName: '', enemyDebuffs: [], unq: [], pinTags: [], ctrlTags: [] }
+  const detail = { fetters: [], fetterByHero: [], eraBuffs: [], eraSkills: [], skillLabels: [], petLabels: [], petSkillTiers: [], petLv: 0, petName: '', enemyDebuffs: [], unq: [], pinTags: [], ctrlTags: [] }
 
   const pushUnq = (tag) => {
     if (detail.unq.indexOf(tag) < 0 && detail.unq.length < 30) detail.unq.push(tag)
@@ -753,6 +753,14 @@ function collectSide(slots, petLv, rankPct, rankInBase) {
   const act = activeFetters(heroUnits.map((u) => u.name))
   const fetterPct = {} // nameBase → {f,i} 该英雄身上激活羁绊的百分比合计（神兽继承要用）
   const ftSeen = {}
+  // 按英雄分组（用户要求：羁绊按上阵英雄逐条列出，方便核对每个英雄的羁绊是否正确）。
+  // 顺序 = 布阵视觉顺序（前排→中排→后排，slotIdx 12+ 前排 / 6+ 中排 / <6 后排）；
+  // 无羁绊的英雄也列出，标注「无」。
+  const byHero = {}
+  heroUnits.forEach((u) => {
+    const rowName = u.slotIdx >= 12 ? '前排' : u.slotIdx >= 6 ? '中排' : '后排'
+    byHero[u.name] = { name: u.name, row: rowName, slotIdx: u.slotIdx, cf: !!((heroByName[u.name] || heroByBase[nameBase(u.name)] || {}).cf), items: [] }
+  })
   act.forEach((ft) => {
     const holderU = heroUnits.filter((u) => nameBase(u.name) === ft.holder)[0]
     if (!holderU) return
@@ -763,6 +771,10 @@ function collectSide(slots, petLv, rankPct, rankInBase) {
       detail.fetters.push({ name: ft.name, members: ft.members ? '与' + ft.members.join('、') : '', effect: ft.effect, holders: ft.holder + (cfHolder ? '（共鸣·满羁绊）' : '') })
     } else {
       detail.fetters.forEach((d) => { if (d.name === ft.name && d.effect === ft.effect) d.holders += '、' + ft.holder + (cfHolder ? '（共鸣·满羁绊）' : '') })
+    }
+    // 挂到拥有者名下（一条羁绊只归其 holder；互为搭档双方各持一条 → 各自出现在自己名下）
+    if (byHero[holderU.name]) {
+      byHero[holderU.name].items.push({ name: ft.name, members: ft.members ? '与' + ft.members.join('、') : '', effect: ft.effect, cf: cfHolder })
     }
     const r = parseDesc(ft.effect)
     let fp = 0, ip = 0
@@ -785,6 +797,7 @@ function collectSide(slots, petLv, rankPct, rankInBase) {
     })
     r.unq.forEach((t) => pushUnq('羁绊·' + ft.name + '：' + t))
   })
+  detail.fetterByHero = Object.keys(byHero).map((k) => byHero[k]).sort((a, b) => b.slotIdx - a.slotIdx)
   // 神兽继承（官方规则截图 + 实战对账定案）：
   //   武力继承 = 同排英雄武力之和 × 宠物武力继承系数；智力同理。
   //   神兽自身【没有】武力智力（用户确认），完全来自继承；系数 = inherit/100（帝江/饕餮均 85/28）。
