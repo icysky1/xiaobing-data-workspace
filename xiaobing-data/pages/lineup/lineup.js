@@ -907,6 +907,10 @@ function computeSide(collect, oppEffects, opt) {
   // 己方增益（羁绊 forceTargets 直通；其余按 sel 解析）；被沉默者的技能按残留概率计
   effects.forEach((e) => {
     if (e.side !== 'own' && e.side !== 'both') return
+    // trace 模式（动态推演报文）：剔除 amp 类效果——其 buffAmp 期望折算（随机1名+50% → 全体×1.1）
+    // 只该体现在静态面板；报文增量保持干净基准，战斗内由 battleSim 对随机命中单位实时 ×1.5，
+    // 否则静态折算 + 动态实放双重计入（2026-12-05 实战4：守中排 +2764 的根因）
+    if (TRACE && e.type === 'amp') return
     let mult = 1
     if ((!TRACE || (opt && opt.keepSilence)) && e.holder && e.holder.silenced) {
       mult = 1 - (e.holder.silenceProb || 1)
@@ -925,6 +929,7 @@ function computeSide(collect, oppEffects, opt) {
   const snap = () => units.map((u) => u.pf + ':' + u.pi + ':' + u.pinF + ':' + u.pinI).join('|')
   inc.forEach((e) => {
     if (e.side !== 'enemy' && e.side !== 'both') return
+    if (TRACE && e.type === 'amp') return // 同上：trace 报文不含 amp 折算，动态实时结算
     const before = snap()
     const beforeStates = TRACE ? snapStates() : null
     const pSave2 = e.prob
@@ -1284,6 +1289,20 @@ function sidePackets(col, foeCol, ownMap, foeMap) {
     // 3.5) 单挑触发概率（穷奇·背水一战）：静态无数值增量；推演在单挑阶段按净加成调概率
     if (e.type === 'soloBoost') {
       if (toOwn) pkts.push({ from: from, slot: slot, kind: 'soloBoost', v: e.v, p: e.prob === undefined ? 1 : e.prob, phase: 'passive', tag: e.raw || '', srcKind: srcKind })
+      return
+    }
+    // 3.6) 受到技能加成/负面效果 ±X%：命中单位后续收到的技能增益/负面按系数放大
+    // （2026-12-05 实战4截图定案：天命·仙随机1名+50% → 陈胜后续统业/翻云/阵营技御世/涅槃 全部 ×1.5，
+    //   负面增量不放大——惊鸿 -12 = 4%×297 无增幅）
+    if (e.type === 'amp') {
+      const tgt = toFoe && !toOwn ? foeCol : col
+      const r = resolvePool(e, tgt.units, holderArg(e))
+      const hits = idxOf(tgt, r.pool).map((t) => ({
+        t: t,
+        side: toFoe && !toOwn ? 'foe' : 'own',
+        p: Math.max(0, Math.min(1, (e.prob === undefined ? 1 : e.prob) * (r.scale === undefined ? 1 : r.scale))),
+      }))
+      if (hits.length) pkts.push({ from: from, slot: slot, kind: 'amp', amp: e.amp, v: e.v, phase: phase || 'slot', hits: hits, tag: e.raw || '', srcKind: srcKind })
       return
     }
     // 3) 元修正类（增益放大/免疫/减免/军师技增减）没有数值增量，已体现在别的效果的增量里

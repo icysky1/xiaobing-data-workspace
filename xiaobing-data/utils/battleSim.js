@@ -264,12 +264,18 @@ function refSpecVal(spec, u, t, intel) {
 }
 
 function applyActiveDelta(u, d, spec) {
-  if (d.df) u.df += d.df
-  if (d.di) u.di += d.di
-  if (d.apF) u.addF += refSpecVal(spec, u, d.t, false) * d.apF
-  if (d.apI) u.addI += refSpecVal(spec, u, d.t, true) * d.apI
-  if (d.afF) u.addF += d.afF
-  if (d.afI) u.addI += d.afI
+  // 受到所有技能加成/负面效果 ±X%（2026-12-05 实战4截图定案）：
+  // 命中单位后续收到的技能增量按系数放大——正增量 ×buffAmp、负增量 ×negAmp
+  // （实战证据：陈胜E被+50%后 统业17/翻云/御世652/涅槃131 全部精确×1.5；惊鸿-12=0.04×297 负面无增幅）
+  // 仅作用于主动路径；被动路径（复现进场态）与 f0/i0 进场底数不受影响
+  const ba = u.buffAmp === undefined ? 1 : u.buffAmp
+  const na = u.negAmp === undefined ? 1 : u.negAmp
+  if (d.df) u.df += d.df * (d.df > 0 ? ba : na)
+  if (d.di) u.di += d.di * (d.di > 0 ? ba : na)
+  if (d.apF) { const r = refSpecVal(spec, u, d.t, false) * d.apF; u.addF += r > 0 ? r * ba : r * na }
+  if (d.apI) { const r = refSpecVal(spec, u, d.t, true) * d.apI; u.addI += r > 0 ? r * ba : r * na }
+  if (d.afF) u.addF += d.afF * (d.afF > 0 ? ba : na)
+  if (d.afI) u.addI += d.afI * (d.afI > 0 ? ba : na)
 }
 
 function fireRaw(sk, side, foe, tally, ctx) {
@@ -309,6 +315,20 @@ function fireRaw(sk, side, foe, tally, ctx) {
       if (rnd() > (h.p === undefined ? 1 : h.p)) continue
       if (h.attr !== 'i') { u.pinF = h.mode; u.pinFp = 1 }
       if (h.attr !== 'f') { u.pinI = h.mode; u.pinIp = 1 }
+    }
+    return
+  }
+  if (sk.kind === 'amp') {
+    // 受到所有技能加成/负面效果 ±X%：命中单位挂增幅系数，后续主动增量在 applyActiveDelta 放大
+    const hits = sk.hits || []
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i]
+      const u = (h.side === 'foe' ? foe : side).units[h.t]
+      if (!u) continue
+      if (rnd() > (h.p === undefined ? 1 : h.p)) continue
+      const key = sk.amp === 'neg' ? 'negAmp' : 'buffAmp'
+      u[key] = (u[key] === undefined ? 1 : u[key]) + (sk.v || 0)
+      tally.amp = (tally.amp || 0) + 1
     }
     return
   }
@@ -601,7 +621,7 @@ function packResult(A, B, x) {
     fired: x.fired || 0,
     silencedOurs: silencedOurs,
     silencedEnemy: silencedEnemy,
-    units: x.o && x.o.debug ? { ours: A.units.map((u) => ({ name: u.name, f0: Math.round(u.f0), addF: Math.round(u.addF || 0), addI: Math.round(u.addI || 0), df: u.df, pf: u.pf, halfF: u.halfF, silenced: u.silenced, negImmune: u.negImmune })), enemy: B.units.map((u) => ({ name: u.name, f0: Math.round(u.f0), addF: Math.round(u.addF || 0), addI: Math.round(u.addI || 0), df: u.df, pf: u.pf, halfF: u.halfF, silenced: u.silenced })) } : undefined,
+    units: x.o && x.o.debug ? { ours: A.units.map((u) => ({ name: u.name, slot: u.slot, row: u.row, f0: Math.round(u.f0), i0: Math.round(u.i0 || 0), addF: Math.round(u.addF || 0), addI: Math.round(u.addI || 0), df: u.df, pf: u.pf, halfF: u.halfF, silenced: u.silenced, negImmune: u.negImmune, buffAmp: u.buffAmp, negAmp: u.negAmp })), enemy: B.units.map((u) => ({ name: u.name, slot: u.slot, row: u.row, f0: Math.round(u.f0), i0: Math.round(u.i0 || 0), addF: Math.round(u.addF || 0), addI: Math.round(u.addI || 0), df: u.df, pf: u.pf, halfF: u.halfF, silenced: u.silenced, buffAmp: u.buffAmp, negAmp: u.negAmp })) } : undefined,
   }
 }
 
@@ -667,7 +687,7 @@ function createJob(opts) {
       avgSilencedEnemy: Math.round((acc.silencedEnemy / n) * 10) / 10,
       ours: wrap(acc.ours),
       enemy: wrap(acc.enemy),
-      stage: '被动 → 号位技能 → 阵容技能 → 军师技 → 单挑 → 三排多数',
+      stage: '被动 → 号位技能 → 阵容技能 → 军师技 → 单挑 → 三排和值（前中后战力之和直接比较）',
     }
   }
 
