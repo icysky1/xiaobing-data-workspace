@@ -1456,6 +1456,8 @@ Page({
     genRunning: false,
     genProgress: '',
     genTip: '',
+    // true=本次生成未找到可战胜阵容（仅提示、不落盘阵容图谱、不显示撤销）
+    genFailed: false,
     // 屏蔽没有的英雄：点选生成结果里自己没有的武将 → 重搜时排除，直到打赢或确认无解
     genBanned: { open: false, chips: [], names: [], label: '', enemySig: '' },
     petPick: { items: [], id: 0, name: '', qcolor: '', open: true, lv: PET_LV_MAX, cntLabel: '', tierLabel: '', tiers: [] },
@@ -1948,13 +1950,14 @@ Page({
     // 屏蔽后剩余候选不足 16 名英雄 → 已无解
     if (job.candidateCount < 16) {
       this.setData({
-        genTip: '❌ 屏蔽 ' + bannedNames.length + ' 名英雄后剩余候选不足 16 名——没有可以战胜该敌方的阵容',
+        genTip: '❌ 屏蔽 ' + bannedNames.length + ' 名英雄后剩余候选不足 16 名——未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。',
         genRunning: false,
         genProgress: '',
+        genFailed: true,
       })
-      return wx.showToast({ title: '没有可战胜敌方的阵容', icon: 'none' })
+      return wx.showToast({ title: '未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。', icon: 'none' })
     }
-    this.setData({ genRunning: true, genTip: '', genProgress: '正在分析敌方阵容…' })
+    this.setData({ genRunning: true, genTip: '', genProgress: '正在分析敌方阵容…', genFailed: false })
     const t0 = Date.now()
     let last = 0
     const tick = () => {
@@ -1962,7 +1965,7 @@ Page({
       try {
         r = job.step(40)
       } catch (e) {
-        return this.setData({ genRunning: false, genProgress: '', genTip: '❌ 生成失败：' + e.message })
+        return this.setData({ genRunning: false, genProgress: '', genFailed: true, genTip: '❌ 生成失败：' + e.message })
       }
       if (!r.done) {
         const now = Date.now()
@@ -2013,6 +2016,26 @@ Page({
   applyGenerated(job, r, pet, cost, scope, verdict) {
     const slots = job.toSlots(r.state)
     const usedPet = r.pet || pet
+    // 胜负判定：动态评估模式以 400 场实战模拟胜率为准（口径=「三排和值高者胜」），
+    // 胜率 < 50% 视为「没找到能赢的阵容」。静态 fallback 才用三排和净差，净差 <=0 同样视为无解。
+    // 关键（2026-12-06 用户要求）：找不到就只提示换神兽，绝不把打不赢的阵容摆进棋盘/阵容图谱。
+    let canWin
+    if (verdict) canWin = verdict.winRate >= 0.5
+    else {
+      const c0 = this.data.compare
+      canWin = !!(c0 && c0.has && (c0.ours.total.min + c0.ours.total.max) > (c0.enemy.total.min + c0.enemy.total.max))
+    }
+    if (!canWin) {
+      this._prevOurs = null
+      this.setData({
+        genRunning: false,
+        genProgress: '',
+        genFailed: true,
+        genTip: '❌ 未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。',
+        genBanned: { ...this.data.genBanned, chips: [] },
+      })
+      return wx.showToast({ title: '未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。', icon: 'none' })
+    }
     this._prevOurs = this.model.ours.slots.slice()
     this.model.ours.slots = slots
     this.setData({
@@ -2022,6 +2045,7 @@ Page({
       poolList: [],
       genRunning: false,
       genProgress: '',
+      genFailed: false,
     })
     this.recalc()
     saveModel(this.model)
@@ -2029,20 +2053,15 @@ Page({
     if (!c || !c.has) return
     const om = (c.ours.total.min + c.ours.total.max) / 2
     const em = (c.enemy.total.min + c.enemy.total.max) / 2
-    // 动态评估模式：以实战模拟（400场）的胜率与三排和净差为准，口径=「这一仗谁赢」。
-    // 静态面板净差不含单挑腰斩，面对偏科强阵会误判，故仅作 fallback。
+    // 已判定可胜：动态模式展示实战胜率与三排和净差，静态模式展示面板净差。
     let head
     if (verdict) {
       const wr = Math.round(verdict.winRate * 100)
       const dgap = Math.round(verdict.ours - verdict.enemy)
-      head = wr >= 50
-        ? '✅ 已找到可战胜敌方的克制阵容！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
-        : '⚠️ 该阵容实战模拟胜率 ' + wr + '%，仍偏弱。可点开「屏蔽英雄」换掉没有的卡后重试'
+      head = '✅ 已找到可战胜敌方的克制阵容！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
     } else {
       const gap = Math.round(om - em)
-      head = gap > 0
-        ? '✅ 已找到可战胜敌方的阵容！三排和净差 +' + gap
-        : '⚠️ 仍处下风，三排和净差 ' + gap + '。若阵容里有你没有的英雄，点开「屏蔽英雄」标记后重试'
+      head = '✅ 已找到可战胜敌方的阵容！三排和净差 +' + gap
     }
     // 屏蔽面板：展示本次生成阵容里的具体卡（含「黄金甲·」等前缀），用户按卡屏蔽
     const uniqNames = []
@@ -2068,7 +2087,7 @@ Page({
         ' · 神兽：' + (usedPet ? usedPet.name + ' ' + scope : '无') + (usedPet ? '（技能按该等级取档）' : ''),
       genBanned: { ...gb, chips: chips },
     })
-    wx.showToast({ title: gap > 0 ? '已生成克制阵容' : '已生成（仍偏弱）', icon: 'none' })
+    wx.showToast({ title: '已生成克制阵容', icon: 'none' })
   },
   // ---------- 屏蔽没有的英雄并重试 ----------
   toggleBanPanel() {

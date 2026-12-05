@@ -175,7 +175,7 @@
     </view>
   </view>
   <view wx:if="{{genProgress}}" class="code-tip">{{genProgress}}</view>
-  <view wx:if="{{genTip}}" class="code-tip">{{genTip}}<text class="gen-undo" bindtap="undoGenerate"> ↩ 撤销本次生成</text></view>
+  <view wx:if="{{genTip}}" class="code-tip">{{genTip}}<text wx:if="{{!genFailed}}" class="gen-undo" bindtap="undoGenerate"> ↩ 撤销本次生成</text></view>
   <!-- 屏蔽没有的英雄：点选后重新生成，逐步逼近自己卡池能打赢的组合 -->
   <view class="ban-pick">
     <view class="pet-pick-head {{genBanned.open ? 'on' : ''}}" bindtap="toggleBanPanel">
