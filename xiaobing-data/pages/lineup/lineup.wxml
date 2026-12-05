@@ -149,7 +149,7 @@
     <view wx:if="{{genBanned.names.length}}" class="gen-switch" bindtap="clearBanned">✕ 清空屏蔽({{genBanned.names.length}})</view>
   </view>
   <view wx:if="{{petPick.open}}" class="pet-pick-body">
-    <view class="pet-pick-tip dim">👆 点一下选一只（同时只上一只）。神兽升级只涨技能档、不涨自身战力，等级只影响技能。等级可直接输入 1~110 任意整数，按输入值落入的区间取对应技能档（如鸣蛇 85-94级→涸泽之咒8档 武力+41%智力+41%；75-89级→旱气鞭笞7档 后排智力+36%）。我方/敌方神兽等级分开设置。</view>
+    <view class="pet-pick-tip dim">👆 点一下选一只（同时只上一只）。我方/敌方神兽等级分开设置。</view>
     <view class="pet-chips">
       <view
         wx:for="{{petPick.items}}"
