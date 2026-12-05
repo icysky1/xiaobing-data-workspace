@@ -394,12 +394,15 @@ function fireSlotPhase(pA, pB, A, B, order, phase, tally) {
 const ENTRY_REF = { mode: 'entry' }
 const CUR_REF = { mode: 'cur' }
 
-// 前排武力最高者（单挑选手）
+// 前排武力最高者（单挑选手）。神兽不参与单挑：规则原文是「前排武力最高英雄」；
+// 且神兽继承同排英雄武力后常成为前排最高值（如帝江站前排1号位继承 2793），
+// 会霸占单挑位并把镜像对撞打成「神兽 vs 神兽平手→攻方恒胜」。
 function topFront(S) {
   let best = null
   for (let i = 0; i < S.units.length; i++) {
     const u = S.units[i]
     if (u.row !== 'front') continue
+    if (u.kind === 'pet') continue
     const f = curForce(u)
     if (!best || f > best.f) best = { u: u, f: f }
   }
