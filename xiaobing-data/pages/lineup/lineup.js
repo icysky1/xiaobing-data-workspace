@@ -1881,10 +1881,10 @@ Page({
     if (!enemySlots.filter((s) => s.unit).length) {
       return wx.showToast({ title: '先去敌方页签摆好阵容或导入阵容码', icon: 'none' })
     }
-    // 神兽候选：放开全部神兽，让优化器在英雄定型后择优挑兽+格位。
-    // （2026-12-06：原逻辑只锁当前选中的一只，导致排除敌方英雄后的差异化阵容
-    //   因兽太弱打不赢，只能退回镜像。全部神兽按面板输入的等级取档。）
-    const pets = petAll.slice()
+    // 神兽由用户选定，不参与搜索：只用面板当前选中的那一只，优化器仅为它挑最优格位。
+    // （2026-12-06：放开全兽会让「神兽粗筛」对上百只兽各跑 16 场战斗评估，卡在神兽阶段；
+    //   且用户明确要求神兽由自己选定。英雄照旧排除敌方、动态评估。）
+    const pets = this.pickedPets()
     if (!pets.length) {
       return wx.showToast({ title: '神兽数据为空，无法生成', icon: 'none' })
     }
@@ -1895,11 +1895,8 @@ Page({
     if (sig !== gb.enemySig) {
       this.setData({ genBanned: { open: false, chips: [], names: [], label: '', enemySig: sig } })
     }
-    // 起始神兽：沿用我方当前那只（就是同一只），否则用选定那只
-    let pet = null
-    const curPet = this.model.ours.slots.filter((s) => s.unit && s.unit.kind === 'pet')[0]
-    if (curPet) pet = pets.filter((p) => p.id === curPet.unit.id)[0] || null
-    if (!pet) pet = pets[0]
+    // 起始神兽 = 用户选定的那只（候选池已锁定为单只，优化器只为其挑格位）
+    const pet = pets[0]
     const scope = 'Lv' + this.data.petLvOurs
     let job
     try {

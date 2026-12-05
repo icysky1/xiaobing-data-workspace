@@ -681,7 +681,8 @@ function createJob(opts) {
     bestPetState = null
     bestPet = null
     budgetBonus = sweepPets.length * 18 + 40
-    stats.stage = '神兽择优'
+    // 神兽由用户选定，这里只是为它挑最优格位（不换兽），文案避免误解成在搜神兽
+    stats.stage = sweepPets.length === 1 ? '神兽定位' : '神兽择优'
   }
 
   // 对位精修：站位敏感英雄（技能无效/下一位置/同位置/号位/必定出战）逐个换位评估。
@@ -947,7 +948,7 @@ function createJob(opts) {
           psSlot = 0
           continue
         }
-        stats.stage = '神兽择优 ' + (psPet + 1) + '/' + sweepPets.length
+        stats.stage = (sweepPets.length === 1 ? '神兽定位' : '神兽择优') + ' ' + (psPet + 1) + '/' + sweepPets.length
         const st = bestState.slice()
         const petIdx = petSlotOf(st)
         if (petIdx >= 0 && petIdx !== psSlot) {

@@ -1,4 +1,5 @@
-// 验证动态评估克制生成：页面真实参数（ban敌方 + 全兽 + dynEval），跑4次确认差异化且稳定能赢
+// 验证克制生成（用户选定单兽 + 动态评估）：不换兽、不镜像、不卡住
+// 胜率取决于用户所选那只兽本身强弱，此处只校验「生成行为」正确性
 const fs = require('fs')
 const path = require('path')
 const Module = require('module')
@@ -31,10 +32,7 @@ function slotsOf(code) {
 }
 const enemy = slotsOf(CODE_ENEMY)
 const petByName = {}; Object.values(L.petsData).forEach((p) => { petByName[p.name] = p })
-const allPets = L.petsData.slice()
-const PET_MING = petByName['鸣蛇']
 
-// 页面同款 dynEval
 function makeDynEval() {
   return (oursSlots, enemySlotsForEval) => {
     const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
@@ -45,34 +43,35 @@ function makeDynEval() {
     return { score: (st.ours.total - st.enemy.total) + (st.winRate - 0.5) * 200, ours: st.ours.total, enemy: st.enemy.total }
   }
 }
-function dynWin(oursSlots, n) {
-  const sides = L.buildBattleSides(oursSlots, enemy, LV, LV, 0, 0)
-  const job = battle.createJob({ ours: sides.ours, enemy: sides.enemy, sims: n, opt: {} })
-  let r; do { r = job.step(400) } while (!r.done)
-  return +(r.stats.winRate * 100).toFixed(1)
-}
 
-let pass = 0
-for (let trial = 1; trial <= 4; trial++) {
-  const t0 = Date.now()
-  const job = opt.createJob({
-    calcAll: L.calcAll, makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
-    heroesMap: L.heroesMap, enemySlots: enemy, pet: PET_MING, pets: allPets,
-    bannedNames: [], dynEval: makeDynEval(), allowEvolution: true, maxEvals: 1200, maxPasses: 2,
-  })
-  let r; do { r = job.step(300) } while (!r.done)
-  const slots = job.toSlots(r.state)
-  let same = 0, diff = 0
-  for (let i = 0; i < 18; i++) {
-    const au = slots[i] && slots[i].unit, eu = enemy[i] && enemy[i].unit
-    if (!au || !eu) continue
-    if (au.kind === 'pet' || eu.kind === 'pet') continue
-    if (au.name === eu.name) same++; else diff++
+let pass = 0, total = 0
+// 用两只兽各跑2次：验证「无论用户选哪只，兽都不被换、阵容都不镜像、都不卡」
+;['鸣蛇', '雷兽'].forEach((petName) => {
+  const picked = petByName[petName]
+  for (let trial = 1; trial <= 2; trial++) {
+    total++
+    const t0 = Date.now()
+    const job = opt.createJob({
+      calcAll: L.calcAll, makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
+      heroesMap: L.heroesMap, enemySlots: enemy, pet: picked, pets: [picked],
+      bannedNames: [], dynEval: makeDynEval(), allowEvolution: true, maxEvals: 1200, maxPasses: 2,
+    })
+    let r; do { r = job.step(300) } while (!r.done)
+    const slots = job.toSlots(r.state)
+    const dt = (Date.now() - t0) / 1000
+    let same = 0, diff = 0
+    for (let i = 0; i < 18; i++) {
+      const au = slots[i] && slots[i].unit, eu = enemy[i] && enemy[i].unit
+      if (!au || !eu || au.kind === 'pet' || eu.kind === 'pet') continue
+      if (au.name === eu.name) same++; else diff++
+    }
+    const petOK = r.pet && r.pet.name === petName       // 不换兽
+    const mirrorOK = same === 0 && diff > 0             // 非镜像
+    const speedOK = dt < 15                             // 不卡（放开全兽时约11s+神兽粗筛）
+    const ok = petOK && mirrorOK && speedOK
+    if (ok) pass++
+    console.log('[' + petName + '] 第'+trial+'次('+dt.toFixed(1)+'s,'+job.stats.evals+'评估,'+r.stats.stage+'): 同'+same+'异'+diff+' 兽'+(r.pet?r.pet.name:'?')+' '+(ok?'✅':'❌ '+[!petOK?'换兽':'',!mirrorOK?'镜像':'',!speedOK?'慢':''].filter(Boolean).join('/')))
   }
-  const win = dynWin(slots, 1500)
-  const ok = same === 0 && win >= 50
-  if (ok) pass++
-  console.log('第'+trial+'次('+((Date.now()-t0)/1000).toFixed(1)+'s,'+job.stats.evals+'评估): 同'+same+'异'+diff+' | 兽'+(r.pet?r.pet.name:'?')+' | 胜率'+win+'% '+(ok?'✅':'❌'))
-}
-console.log('\n通过 '+pass+'/4')
-if (pass < 4) process.exit(1)
+})
+console.log('\n通过 '+pass+'/'+total)
+if (pass < total) process.exit(1)
