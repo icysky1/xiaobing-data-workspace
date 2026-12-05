@@ -305,39 +305,7 @@
   <view class="code-hint dim">阵容码只含站位与英雄，不含等级/星级/装备；众生平等下等级本就拉平，导入后可直接对比。阵内神兽自动放到对应号位。</view>
 </view>
 
-<!-- 双方对比 -->
-<view wx:if="{{compare.has}}" class="card cmp">
-  <view class="lab green">⚖️ 众生平等 · 战力对比（区间为英雄 1 级武智波动，结算原值口径）</view>
-  <view class="cmp-total">
-    <view class="cmp-side">
-      <view class="cmp-name">🛡️ 我方</view>
-      <view class="cmp-power" style="color:{{compare.kind === 'ours' ? '#c85f50' : '#7d8a6a'}}">
-        {{compare.ours.total.min}}<text class="cmp-tilde">~</text>{{compare.ours.total.max}}
-      </view>
-      <view class="cmp-rows">前{{compare.ours.front.min}}-{{compare.ours.front.max}} / 中{{compare.ours.mid.min}}-{{compare.ours.mid.max}} / 后{{compare.ours.back.min}}-{{compare.ours.back.max}}</view>
-    </view>
-    <view class="cmp-mid">
-      <view class="cmp-verdict">{{compare.verdict}}</view>
-    </view>
-    <view class="cmp-side">
-      <view class="cmp-name">⚔️ 敌方</view>
-      <view class="cmp-power" style="color:{{compare.kind === 'enemy' ? '#c85f50' : '#7d8a6a'}}">
-        {{compare.enemy.total.min}}<text class="cmp-tilde">~</text>{{compare.enemy.total.max}}
-      </view>
-      <view class="cmp-rows">前{{compare.enemy.front.min}}-{{compare.enemy.front.max}} / 中{{compare.enemy.mid.min}}-{{compare.enemy.mid.max}} / 后{{compare.enemy.back.min}}-{{compare.enemy.back.max}}</view>
-    </view>
-  </view>
-  <view class="cmp-bars">
-    <view class="cmp-bar-row" wx:for="{{compare.rows}}" wx:key="label" wx:for-item="rr">
-      <text class="cmp-bar-lab">{{rr.label}}</text>
-      <view class="cmp-bar-wrap">
-        <view class="cmp-bar ours" style="width:{{rr.oPct}}%"></view>
-        <view class="cmp-bar enemy" style="width:{{rr.ePct}}%"></view>
-      </view>
-      <text class="cmp-bar-val">{{rr.oMin}}-{{rr.oMax}} : {{rr.eMin}}-{{rr.eMax}}</text>
-    </view>
-  </view>
-</view>
+<!-- 双方对比（解析区间口径与推演口径差距大，易误读，已按需撤下；compare 数据仍供阵营加成悬浮面板使用） -->
 
 <!-- 当前侧明细 -->
 <block wx:if="{{detail}}">
