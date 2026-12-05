@@ -145,34 +145,34 @@
     </view>
     <view class="pet-pick-sel">我方技能档位（按 Lv{{petPick.lv}} 生效）：{{petPick.tierLabel}}</view>
     <view class="pet-pick-sel">敌方技能档位（按 Lv{{petLvEnemy}} 生效）：{{enemyPetTierLabel}}</view>
+    <view wx:if="{{petPick.open}}" class="pet-pick-body">
+      <view class="pet-pick-tip dim">👆 点一下选一只（同时只上一只）。我方/敌方神兽等级分开设置。</view>
+      <view class="pet-chips">
+        <view
+          wx:for="{{petPick.items}}"
+          wx:key="id"
+          class="pet-chip {{item.id === petPick.id ? 'on' : ''}}"
+          bindtap="petToggle"
+          data-id="{{item.id}}"
+        >
+          <text style="color:{{item.qcolor}}">{{item.id === petPick.id ? '✓ ' : ''}}{{item.name}}</text>
+        </view>
+      </view>
+      <view wx:if="{{petPick.tiers.length}}" class="pet-tier">
+        <view wx:for="{{petPick.tiers}}" wx:key="name" class="pet-tier-line">
+          <text class="pet-tier-n">{{item.name}}</text>
+          <text class="pet-tier-tag">{{item.range}}级 → {{item.label}}</text>
+          <view class="dim">{{item.text}}</view>
+        </view>
+      </view>
+      <view class="pet-pick-acts">
+        <text class="pet-act" bindtap="togglePetPick">收起 ▲</text>
+      </view>
+    </view>
   </view>
   <view class="gen-row">
     <view class="code-btn main gen-btn {{genRunning ? 'busy' : ''}}" bindtap="generateCounter">{{genRunning ? '搜索中…' : '⚡ 生成克制阵容'}}</view>
     <view wx:if="{{genBanned.names.length}}" class="gen-switch" bindtap="clearBanned">✕ 清空屏蔽({{genBanned.names.length}})</view>
-  </view>
-  <view wx:if="{{petPick.open}}" class="pet-pick-body">
-    <view class="pet-pick-tip dim">👆 点一下选一只（同时只上一只）。我方/敌方神兽等级分开设置。</view>
-    <view class="pet-chips">
-      <view
-        wx:for="{{petPick.items}}"
-        wx:key="id"
-        class="pet-chip {{item.id === petPick.id ? 'on' : ''}}"
-        bindtap="petToggle"
-        data-id="{{item.id}}"
-      >
-        <text style="color:{{item.qcolor}}">{{item.id === petPick.id ? '✓ ' : ''}}{{item.name}}</text>
-      </view>
-    </view>
-    <view wx:if="{{petPick.tiers.length}}" class="pet-tier">
-      <view wx:for="{{petPick.tiers}}" wx:key="name" class="pet-tier-line">
-        <text class="pet-tier-n">{{item.name}}</text>
-        <text class="pet-tier-tag">{{item.range}}级 → {{item.label}}</text>
-        <view class="dim">{{item.text}}</view>
-      </view>
-    </view>
-    <view class="pet-pick-acts">
-      <text class="pet-act" bindtap="togglePetPick">收起 ▲</text>
-    </view>
   </view>
   <view wx:if="{{genProgress}}" class="code-tip">{{genProgress}}</view>
   <view wx:if="{{genTip}}" class="code-tip">{{genTip}}<text wx:if="{{!genFailed}}" class="gen-undo" bindtap="undoGenerate"> ↩ 撤销本次生成</text></view>
