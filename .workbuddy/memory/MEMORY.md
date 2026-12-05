@@ -11,6 +11,11 @@
 - 回归脚本：tools/test-real-battles.js（四场实战复现）、test-counter-final.js（镜像九婴vs帝江 净差+5597）、test-optimizer.js（≥手工最优3551）、test-lineup23-weight.js、test-pet-skills.js、test-scheme-weaken.js。
 - Git 提交用临时身份 git -c user.name="WorkBuddy" -c user.email="workbuddy@local"，每次改动留回滚点。
 
+## 克制阵容生成（2026-12-06 e148a88）
+- 生成必须是「针对敌方的差异化阵容」，不是镜像。三处缺一不可：①优化器自动把敌方在阵英雄加入 bannedNames（excludeEnemyHeroes 开关）；②神兽候选放开 petAll（不再锁当前选中只）；③evaluate 用 dynEval 动态战斗评估（16场三排和净差+胜率），因静态 calcAll 不算单挑腰斩、与实战胜负脱节（偏科强阵静态+1974却动态0%胜率）。固定种子 PRNG(mulberry32 by hashSlots) 保证同阵容可复现，避免采样噪声让搜索横跳。
+- 敌方极端偏科阵容（如隋×10+18%堆前排22714）的克制策略=田忌赛马：弃前排、堆中排，让敌方前排空转+单挑腰斩。耗时约11s，16场稳定、8/12场会偶发翻车不要降。验证 tools/test-counter-dynamic.js（4/4 胜率~100%）。
+- 评估口径铁律：凡「生成/优化阵容」的胜负评判一律用动态 battleSim，不用静态 calcAll 净差；只有纯面板展示/诊断用静态。
+
 ## 增幅机制（2026-12-05 实战4实锤）
 - 「受到所有技能加成效果+50%」：被增幅单位后续技能正增量×1.5，负增量不放大；号位技/阵营技都放大。battleSim fireRaw amp 分支 + applyActiveDelta 乘数，报文由 sidePackets kind:'amp' 提供。
 - computeSide trace 模式必须剔除 amp 效果：静态期望折算（随机1名+50%→全体×1.1）与动态实放双重计入，且经 era 快照复利放大。静态面板折算保留。
