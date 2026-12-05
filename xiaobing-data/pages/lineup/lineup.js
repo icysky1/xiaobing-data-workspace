@@ -1381,9 +1381,6 @@ Page({
     rankOptions: RANK_OPTIONS,
     rankOurs: 0,
     rankEnemy: 0,
-    // 守方王座防守加成 %（仅当确认「敌方本人参将守王座」时才填；默认 0）
-    // 客户端考证：throneDefenseAdd 只有玩家本人占守城槽位才生效，且当前配置为 0
-    throneAdd: 0,
     battleRunning: false,
     battleProgress: '',
     battleLxLabel: '',
@@ -1415,15 +1412,10 @@ Page({
     let savedPetId = 0
     let savedPetLv = 0
     let savedPetLvE = 0
-    // 守方王座防守加成：默认 0（仅当敌方本人参将守王座时才需要填）；
-    // 手动改过（存储非空）则以存储值为准
-    let savedThrone = 0
     try {
       savedPetId = Number(wx.getStorageSync('xb-pet-sel')) || 0
       savedPetLv = Number(wx.getStorageSync('xb-pet-lv')) || 0
       savedPetLvE = Number(wx.getStorageSync('xb-pet-lv-e')) || 0
-      const rawThrone = wx.getStorageSync('xb-throne-add')
-      if (rawThrone !== '' && rawThrone !== undefined && rawThrone !== null) savedThrone = Number(rawThrone) || 0
     } catch (e) {}
     PET_LV = normPetLv(savedPetLv || PET_LV_MAX)
     let savedSims = 0
@@ -1442,7 +1434,6 @@ Page({
       petLvEnemy: normPetLv(savedPetLvE || PET_LV),
       rankOurs: normRank(savedRankO),
       rankEnemy: normRank(savedRankE),
-      throneAdd: Math.max(0, Math.min(100, savedThrone)),
       battleSims: this.normBattleSims(savedSims),
     })
     this.recalc()
@@ -1709,26 +1700,6 @@ Page({
   },
   pickPetLvEnemy(e) {
     this.commitPetLvEnemy(e.currentTarget.dataset.v)
-  },
-  // 敌方王座防守加成 %（0~100；守王座一方在实战里会多一笔 gatherPower）
-  commitThroneAdd(raw) {
-    const s = String(raw == null ? '' : raw).trim()
-    const v = Math.max(0, Math.min(100, Math.round(Number(s) || 0)))
-    if (s && String(v) !== s) wx.showToast({ title: '取 0~100 的整数', icon: 'none' })
-    this.setData({ throneAdd: v })
-    try {
-      wx.setStorageSync('xb-throne-add', v)
-    } catch (e) {}
-    return v
-  },
-  onThroneInput(e) {
-    this.commitThroneAdd(e.detail.value)
-  },
-  onThroneTyping(e) {
-    this._throneInput = e.detail.value
-  },
-  pickThrone(e) {
-    this.commitThroneAdd(e.currentTarget.dataset.v)
   },
   // 官阶（势力职位）选择：武力/智力各加对应百分比，我方/敌方分开
   onRankChange(e) {
@@ -2072,11 +2043,7 @@ Page({
       if (this._petLvEnemyInput !== undefined && String(this._petLvEnemyInput).trim() !== '') {
         this.commitPetLvEnemy(this._petLvEnemyInput)
       }
-      if (this._throneInput !== undefined && String(this._throneInput).trim() !== '') {
-        this.commitThroneAdd(this._throneInput)
-      }
       this._petLvEnemyInput = ''
-      this._throneInput = ''
       sides = buildBattleSides(oursSlots, enemySlots, this.data.petLvOurs, this.data.petLvEnemy, this.data.rankOurs, this.data.rankEnemy)
     } catch (e) {
       return wx.showToast({ title: '推演准备失败：' + e.message, icon: 'none' })
@@ -2099,7 +2066,7 @@ Page({
     }
     const lxOurs = lxNames(sides.ours)
     const lxEnemy = lxNames(sides.enemy)
-    const job = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: SIMS, opt: { throneEnemy: this.data.throneAdd } })
+    const job = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: SIMS, opt: {} })
     this.setData({ battleRunning: true, battleProgress: '正在按号位 1→18 推演…', battleRes: null, battleLxLabel: (lxOurs.length || lxEnemy.length) ? ('连携×1.5｜' + [lxOurs.length ? '我方：' + lxOurs.join('、') : '', lxEnemy.length ? '敌方：' + lxEnemy.join('、') : ''].filter(Boolean).join('；')) : '' })
     const t0 = Date.now()
     let last = 0
@@ -2139,7 +2106,6 @@ Page({
         drawPct: pct(st.drawRate),
         firstLabel: st.firstLabel,
         firstBy: st.firstBy,
-        throneLabel: st.throneEnemy ? ' · 守方王座防守加成 ' + st.throneEnemy + '%' : '',
         instantKill: st.instantKill,
         soloRate: Math.round(st.soloRate * 100),
         soloOursWinRate: Math.round(st.soloOursWinRate * 100),

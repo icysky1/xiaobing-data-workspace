@@ -23,10 +23,9 @@
 //   - 兵书（TeamCounter/MilitaryBook，日志中显示为「阵营克制」）：普通称王战计入，
 //     众生平等模式不计入 → 本引擎一律不模拟。
 //   - 助战 gatherPower：不在众生平等战场，不参与推演。
-//   - 势力（王座）加成：2026-12-03 改为默认不计入（throneEnemy 默认 0）。
-//     客户端考证：真正的「防守加成」throneDefenseAdd 只有玩家本人参将占据守城槽位时才取，
-//     且当前配置里 throneDefenseAdd/throneHelpAdd 全为 0；助手/系统守城不加。
-//     故仅当确认「敌方本人参将守王座」时才由用户手动填 opt.throneEnemy（如 12~20）。
+//   - 守方王座（势力/防守）加成：2026-12-05 按口径定案彻底剔除——客户端考证
+//     throneDefenseAdd 只有玩家本人参将占据守城槽位时才取且当前配置为 0，
+//     助战/系统守城一律不加；引擎不做该计算，也不再提供手动填入口。
 //   - 主战/防守 +100%（×2）已去掉：battleDetail.finalPower 为结算原值，finalMult=1。
 //
 // 连携（replaceSkill，赛博系）：带 rs 的英雄与进化英雄号位相邻（同行±3 / 同列±1）
@@ -498,11 +497,8 @@ function runOnce(oursSide, enemySide, opt) {
     o: o,
     fired: tally.fired,
   })
-  // 守方王座防守加成（opt.throneEnemy %）：默认 0。仅当用户确认「敌方本人参将守王座」
-  // 才手动填值；加在守方终局战力上（对应实战 总战 = 三排 + gatherPower，不影响先手/秒杀判定）
-  const throne = Math.max(0, Number(o.throneEnemy) || 0) / 100
   const pa2 = res.ours.total * (1 + (rnd() * 2 - 1) * noise)
-  const pb2 = res.enemy.total * (1 + throne) * (1 + (rnd() * 2 - 1) * noise)
+  const pb2 = res.enemy.total * (1 + (rnd() * 2 - 1) * noise)
   res.winner = pa2 > pb2 ? 'ours' : pb2 > pa2 ? 'enemy' : 'draw'
   res.solo = solo
   return res
@@ -580,7 +576,6 @@ function createJob(opts) {
       drawRate: acc.draw / n,
       firstLabel: first === 'enemy' ? '敌方' : '我方',
       firstBy: opt.first ? '指定' : '基础战力',
-      throneEnemy: Math.round((Number(opt.throneEnemy) || 0) * 10) / 10,
       instantKill: instant,
       soloRate: acc.solo / n,
       soloOursWinRate: acc.soloOurs / n,

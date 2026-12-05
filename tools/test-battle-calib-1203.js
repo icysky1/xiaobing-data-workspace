@@ -79,10 +79,12 @@ check('battleSim 默认 finalMult = 1', sim && require(path.resolve('xiaobing-da
 const sides = X.buildBattleSides(m.ours.slots, m.enemy.slots, undefined, undefined, 0, 0)
 check('buildBattleSides 传 finalMult=1', sides.ours.finalMult === 1 && sides.enemy.finalMult === 1, sides.ours.finalMult)
 
-// ---------- 5) 王座加成默认 0：源码层面 ----------
+// ---------- 5) 王座加成彻底剔除：源码层面（12-05 定案：不建模、无手动入口） ----------
 const src = fs.readFileSync(P, 'utf8')
-check('data 默认 throneAdd=0', /throneAdd:\s*0,/.test(src))
-check('onLoad 存储默认 savedThrone=0', /let savedThrone = 0/.test(src))
+check('lineup 源码不再含 throneAdd', !/throneAdd/.test(src))
+check('lineup 源码不再读 xb-throne-add 存储', !/xb-throne-add/.test(src))
+const simSrc = fs.readFileSync(path.resolve('xiaobing-data/utils/battleSim.js'), 'utf8')
+check('battleSim 源码不再含 throneEnemy 计算', !/throneEnemy/.test(simSrc))
 
 // ---------- 6) 官阶在动态报文里体现（12-05 新口径：不进进场武力底数，改走 finalMult） ----------
 // 进场武力 f0 不含官阶（实战定案：飞仙黄帝基础117.5×羁绊2.5×阵营1.239=364=实战进场武364）

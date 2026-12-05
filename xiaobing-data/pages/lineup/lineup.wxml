@@ -227,26 +227,6 @@
     />
   </view>
   <view class="bs-sims">
-    <text class="bs-sims-lab">守方王座加成</text>
-    <view class="pet-chips">
-      <view class="pet-chip {{throneAdd === 0 ? 'on' : ''}}" bindtap="pickThrone" data-v="0">无（默认）</view>
-      <view class="pet-chip {{throneAdd === 20 ? 'on' : ''}}" bindtap="pickThrone" data-v="20">20%·势力</view>
-      <view class="pet-chip {{throneAdd === 12 ? 'on' : ''}}" bindtap="pickThrone" data-v="12">12%·反推</view>
-    </view>
-    <input
-      class="bs-sims-input"
-      type="number"
-      value="{{throneAdd}}"
-      placeholder="0~100"
-      disabled="{{battleRunning}}"
-      bindinput="onThroneTyping"
-      bindblur="onThroneInput"
-      bindconfirm="onThroneInput"
-    />
-    <view class="bs-sub">默认 0，不计入。客户端考证：真正的「防守加成」只有玩家本人参将占据守城槽位才生效，助战/系统守城一律不加，且当前版本配置为 0。只有你确认守方是本人参将守王座时，才手动填对应百分比（只叠加在守方总战力，不改三排/先手/秒杀）。</view>
-    <text class="dim" style="font-size:20rpx;">想还原 314458 实测口径可填 12（实战反推值 1842/15383≈12%）</text>
-  </view>
-  <view class="bs-sims">
     <text class="bs-sims-lab">官阶加成</text>
     <view class="bs-sub" style="margin:0 0 10rpx;">势力职位给全体武智加成（客户端 kindomJob：三品+6%、二品+7%…皇帝+12%），我方/敌方分开选。</view>
     <view class="rank-row">
@@ -273,7 +253,7 @@
       <view class="bs-sub">敌方 {{battleRes.losePct}}%{{battleRes.drawPct ? ' · 平局 ' + battleRes.drawPct + '%' : ''}} · 共 {{battleRes.n}} 场</view>
     </view>
     <view wx:if="{{battleRes.instantKill}}" class="bs-instant">⚡ 秒杀判定：{{battleRes.instantKill === 'ours' ? '我方' : '敌方'}}基础战力（不含技能、含羁绊）达到对方 2 倍，实战将直接秒杀结算</view>
-    <view class="bs-sub">先手：{{battleRes.firstLabel}}（基础战力高者先手，平手攻方先）{{battleRes.throneLabel}}<block wx:if="{{battleRes.soloRate}}"> · 单挑触发 {{battleRes.soloRate}}%（我方单挑赢 {{battleRes.soloOursWinRate}}%）</block></view>
+    <view class="bs-sub">先手：{{battleRes.firstLabel}}（基础战力高者先手，平手攻方先）<block wx:if="{{battleRes.soloRate}}"> · 单挑触发 {{battleRes.soloRate}}%（我方单挑赢 {{battleRes.soloOursWinRate}}%）</block></view>
     <view class="bs-bar">
       <view class="bs-bar-o" style="width:{{battleRes.winPct}}%"></view>
     </view>
@@ -369,8 +349,6 @@
     <view wx:for="{{detail.eraSkills}}" wx:key="*this" class="b-line">✦ {{item}}</view>
     <view wx:if="{{detail.skillLabels.length}}" class="sect">英雄技能</view>
     <view wx:for="{{detail.skillLabels}}" wx:key="*this" class="b-line">✦ {{item}}</view>
-    <view wx:if="{{detail.petSkillTiers.length}}" class="sect">神兽技能（{{detail.petName}} 按 Lv{{detail.petLv}} 取档）</view>
-    <view wx:for="{{detail.petSkillTiers}}" wx:key="name" class="b-line dim">{{item.name}} {{item.label}}（{{item.range}}级）：{{item.text}}</view>
     <view wx:for="{{detail.petLabels}}" wx:key="*this" class="b-line">✦ {{item}}</view>
     <view wx:if="{{!detail.eraBuffs.length && !detail.eraSkills.length && !detail.skillLabels.length && !detail.petLabels.length}}" class="dim">暂无已量化的增益</view>
   </view>

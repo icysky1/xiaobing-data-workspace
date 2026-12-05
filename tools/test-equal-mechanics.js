@@ -92,19 +92,11 @@ function totalDelta(pkts) {
 const dAdj = totalDelta(adjPk), dFar = totalDelta(farPk)
 check('连携增量 ≈1.5×', dFar > 0 && Math.abs(dAdj / dFar - 1.5) < 0.02, '相邻 ' + Math.round(dAdj * 1000) / 1000 + ' vs 不相邻 ' + Math.round(dFar * 1000) / 1000)
 
-// ---------- 3) 势力 20% 计入终局 ----------
-// 用两个实力接近的赛博英雄对撞（避免触发 2 倍秒杀，秒杀判定不受势力影响）
-const zhangfeiId = zf.id
-const foeId = Object.keys(hm).find((k) => hm[k].name === '赛博·蚩尤') || Object.keys(hm).find((k) => hm[k].name === '赛博·伏羲')
-const o1 = slotsByNo(); o1.byNo[1].unit = X.heroCard(hm[zhangfeiId])
-const o2 = slotsByNo(); o2.byNo[4].unit = X.heroCard(hm[foeId]) // 敌方也放前排，避免战力悬殊触发秒杀
-const b2 = X.buildBattleSides(o1.slots, o2.slots, 110, 110)
-let win0 = 0, win20 = 0, N = 300
-for (let i = 0; i < N; i++) {
-  if (sim.runOnce(b2.ours, b2.enemy, { noise: 0.02, throneEnemy: 0 }).winner === 'ours') win0++
-  if (sim.runOnce(b2.ours, b2.enemy, { noise: 0.02, throneEnemy: 20 }).winner === 'ours') win20++
-}
-check('势力 20% 降低我方胜率（守方增强）', win20 < win0, '0%: ' + win0 + '/' + N + '  20%: ' + win20 + '/' + N)
+// ---------- 3) 势力（守方王座）加成已剔除：源码层面 ----------
+// 12-05 定案：众生平等口径彻底剔除守方王座防守加成（客户端配置为 0，助战/系统守城不加），
+// 引擎不做该计算，也不再接受 opt.throneEnemy——源码中不应再出现该字段。
+const simSrc2 = fs.readFileSync(path.resolve('xiaobing-data/utils/battleSim.js'), 'utf8')
+check('引擎源码不含 throneEnemy', !/throneEnemy/.test(simSrc2))
 
 console.log('\n通过 ' + pass + ' / 失败 ' + fail)
 process.exit(fail ? 1 : 0)
