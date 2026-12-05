@@ -37,7 +37,7 @@ function makeDynEval() {
   return (oursSlots, enemySlotsForEval) => {
     const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
     const sides = L.buildBattleSides(oursSlots, foeSlots, LV, LV, 0, 0)
-    const job = battle.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 16, opt: {} })
+    const job = battle.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: {} })
     let rr; do { rr = job.step(100) } while (!rr.done)
     const st = rr.stats
     return { score: (st.ours.total - st.enemy.total) + (st.winRate - 0.5) * 200, ours: st.ours.total, enemy: st.enemy.total }
@@ -54,7 +54,7 @@ let pass = 0, total = 0
     const job = opt.createJob({
       calcAll: L.calcAll, makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
       heroesMap: L.heroesMap, enemySlots: enemy, pet: picked, pets: [picked],
-      bannedNames: [], dynEval: makeDynEval(), allowEvolution: true, maxEvals: 1200, maxPasses: 2,
+      bannedNames: [], dynEval: makeDynEval(), allowEvolution: true, maxEvals: 600, maxPasses: 2,
     })
     let r; do { r = job.step(300) } while (!r.done)
     const slots = job.toSlots(r.state)
@@ -67,7 +67,7 @@ let pass = 0, total = 0
     }
     const petOK = r.pet && r.pet.name === petName       // 不换兽
     const mirrorOK = same === 0 && diff > 0             // 非镜像
-    const speedOK = dt < 15                             // 不卡（放开全兽时约11s+神兽粗筛）
+    const speedOK = dt < 8                              // 不卡（原 sims16+1200评估 Node 约6.7s，真机放大10s+卡住）
     const ok = petOK && mirrorOK && speedOK
     if (ok) pass++
     console.log('[' + petName + '] 第'+trial+'次('+dt.toFixed(1)+'s,'+job.stats.evals+'评估,'+r.stats.stage+'): 同'+same+'异'+diff+' 兽'+(r.pet?r.pet.name:'?')+' '+(ok?'✅':'❌ '+[!petOK?'换兽':'',!mirrorOK?'镜像':'',!speedOK?'慢':''].filter(Boolean).join('/')))

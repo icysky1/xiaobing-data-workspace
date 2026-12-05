@@ -1910,7 +1910,9 @@ Page({
       const dynEval = (oursSlots, enemySlotsForEval) => {
         const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
         const sides = buildBattleSides(oursSlots, foeSlots, dynLV, dynLVE, dynRank, dynRankE)
-        const job = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 16, opt: {} })
+        // 4 场足够定方向（田忌赛马是碾压性策略），固定种子保证可复现；
+        // 真机上 16 场会被放大到 10s+ 卡住 UI，降到 4 场后约 4-5s。最终胜率另用 800 场验证。
+        const job = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: {} })
         let rr
         do { rr = job.step(100) } while (!rr.done)
         const st = rr.stats
@@ -1933,7 +1935,9 @@ Page({
         pets: pets,
         bannedNames: bannedNames,
         dynEval: dynEval,
-        maxEvals: 1200,
+        // 锁定单兽后搜索空间已缩小：600 次评估足够收敛（强兽稳定100%），
+        // 比 1200 次省一半时间，避免进度长时间停在「对位精修 N/32」。
+        maxEvals: 600,
         maxPasses: 2,
       })
     } catch (e) {
