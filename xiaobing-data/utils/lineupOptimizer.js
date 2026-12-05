@@ -286,16 +286,10 @@ function createJob(opts) {
     stats.evals++
     if (stats.evals > maxEvals + budgetBonus) truncated = true
     const r = calcAll({ ours: { slots: toSlots(state) }, enemy: enemyModel })
-    const mid = (x) => (x.min + x.max) / 2
-    // 胜负口径与 battleSim 终局一致：三排 2/3 多数制。
-    // 评估目标字典序：①多数排数（每多赢一排加 1e9，压倒任何总战力差距）②总战力净差（1:1:1 平局裁决）
-    let rowsWon = 0
-    ;['front', 'mid', 'back'].forEach((k) => {
-      if (mid(r.ours.rows[k]) > mid(r.enemy.rows[k])) rowsWon++
-    })
     const om = (r.ours.total.min + r.ours.total.max) / 2
     const em = (r.enemy.total.min + r.enemy.total.max) / 2
-    return { score: rowsWon * 1e9 + (om - em), rowsWon: rowsWon, ours: om, enemy: em }
+    // 胜负口径与 battleSim 终局一致：三排最终战力之和直接比较 → 评估目标 = 三排和净差
+    return { score: om - em, ours: om, enemy: em }
   }
 
   // ---------- 骨架构造：后排(智) → 重点排 → 其余 ----------

@@ -61,8 +61,11 @@ function sim(label, att, def, n) {
 const s1 = sim('实战1复现：EOm攻 vs UAU守（实战：EOm胜，攻方三排 1653/14736/1425，守方 11714/2163/1068）', CODES.EOm, CODES.UAU, 4000)
 // 实战4：MPO 攻 EOm 守（实战：MPO 胜；攻方三排 3027/15220/1944，守方 2058/15412/1483）
 const s4 = sim('实战4复现：MPO攻 vs EOm守（实战：MPO胜，攻方三排 3027/15220/1944，守方 2058/15412/1483）', CODES.MPO, CODES.EOm, 4000)
-// 旧判定对照：若仍按「总战力±2%噪声」判胜负
-const oldOurs = s4.ours.total, oldEnemy = s4.enemy.total
-console.log('---- 旧判定对照（实战4） ----')
-console.log('  旧口径总战力均值：攻', oldOurs, 'vs 守', oldEnemy, '→ 守方高', (oldEnemy - oldOurs), '（', (((oldEnemy - oldOurs) / oldEnemy) * 100).toFixed(1) + '%', '），±2%噪声下攻方胜率≈0%，判错')
-console.log('  新口径三排多数：攻', s4.avgRowWinOurs, ':', s4.avgRowWinEnemy, '守 → 100% 判攻方胜，与实战一致')
+// 和值口径校准对照（2026-12-05 用户定案：胜负=三排最终战力之和直接比较，数值高者胜）
+// 实战1模拟攻 ~92% 胜 ✓ 与实战一致；实战4模拟攻胜率仅 ~6%：偏差集中在中排
+// （攻模拟 14043 vs 实战 15220，守模拟 16916 vs 实战 15412，相对 ~2600），
+// 前排/后排模拟误差仅 1~4%。待查项：号位技满额期望 vs 实战 roll、沉默分布、神兽继承、军师技档位。
+// 需要实战4的技能释放过程截图或更多同对局样本收数据。
+console.log('---- 和值口径对照（实战4） ----')
+console.log('  模拟三排和均值：攻', s4.ours.total, 'vs 守', s4.enemy.total, '→ 模拟守方占优')
+console.log('  实战三排和：攻 20191 vs 守 18953 → 实战攻方胜（实战4模拟仍判错，中排校准偏差待收数据）')

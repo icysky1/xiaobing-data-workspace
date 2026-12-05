@@ -15,7 +15,7 @@
 //   5) 军师技：比较双方后排智力（技能结算后），只有胜方发动（档位按倍率，见 lineup.js）
 //      增量 = 发动时当前值 ×pct（历史修正 -306 = 10%×3062）
 //   6) 单挑：50% 概率触发，双方前排武力最高者对决，败者武力 -50%
-//   7) 终局：全军冲锋比战力，高者胜（叠加小幅战斗浮动，否则同分全平）
+//   7) 终局：三排最终战力之和直接比较，数值高者胜（和值完全相等时按小幅浮动裁决）
 //
 // 增量总口径：进场态 = (底数+被动固定值)×(1+羁绊加算)×阵营乘算；战斗技能 = 绝对增量叠加。
 //
@@ -45,7 +45,7 @@
 // ---------------------------------------------------------------------------
 
 const DEFAULTS = {
-  noise: 0.02, // 终局平局裁决（三排 1:1:1 时）的战斗内浮动（±2%）；三排分出胜负时不用
+  noise: 0.02, // 终局和值完全相等（镜像等）时的战斗内浮动（±2%），正常分胜负时不用
   finalMult: 1, // 2026-12-03 去掉「主战/防守 +100%」全局 ×2，按结算原值（1 倍）
   instantRatio: 0.5, // 秒杀线：弱方 power / 强方 power ≤ 0.5（2 倍）即秒杀
 }
@@ -428,10 +428,20 @@ function runOnce(oursSide, enemySide, opt) {
   const tally = { fired: 0, silencedFoe: 0, immune: 0 }
   const startOurs = totalOf(A, fm)
   const startEnemy = totalOf(B, fm)
+  // 阶段追踪（o.trace=1）：逐阶段输出双方三排和，用于定位与实战的差异
+  const trace = o.trace
+    ? (tag) => {
+        const ra = rowsOf(A, fm)
+        const rb = rowsOf(B, fm)
+        console.log('[trace]', tag, '攻 前/中/后', ra.front + '/' + ra.mid + '/' + ra.back, '和', ra.front + ra.mid + ra.back, '| 守', rb.front + '/' + rb.mid + '/' + rb.back, '和', rb.front + rb.mid + rb.back)
+      }
+    : null
+  if (trace) trace('进场')
 
   // 1) 被动：阵营效果 + 羁绊
   for (let i = 0; i < pA.passives.length; i++) fire(pA.passives[i].sk, A, B, tally)
   for (let i = 0; i < pB.passives.length; i++) fire(pB.passives[i].sk, B, A, tally)
+  if (trace) trace('被动后')
 
   // 进场值快照（客户端 preparePower 口径：被动后、钉选/技能前）
   // 英雄/神兽技能的百分比增量都以此为参考值（314458 实测：增量=进场值×pct，与释放时机无关）
@@ -465,8 +475,10 @@ function runOnce(oursSide, enemySide, opt) {
 
   // 2) 重置技能（钉选类）
   fireSlotPhase(pA, pB, A, B, order, 'reset', tally)
+  if (trace) trace('重置后')
   // 3) 普通技能（增减益/控制）
   fireSlotPhase(pA, pB, A, B, order, 'slot', tally)
+  if (trace) trace('号位技后')
 
   // 4) 阵容技能：先手方按号位顺序全放 → 后手方全放
   //    增量参考值 = 累积后的当前值（用户 12-05 实战定案：阵列御世+45% 给黄帝+318
@@ -478,13 +490,27 @@ function runOnce(oursSide, enemySide, opt) {
   ]
   for (let k = 0; k < 2; k++) {
     const e = eraLists[order[k]]
-    for (let i = 0; i < e.list.length; i++) fire(e.list[i].sk, e.side, e.foe, tally, { own: CUR_REF, foe: CUR_REF })
+    for (let i = 0; i < e.list.length; i++) {
+      const sk = e.list[i].sk
+      if (trace) {
+        const ra = rowsOf(e.side, fm)
+        const rb = rowsOf(e.foe, fm)
+        fire(sk, e.side, e.foe, tally, { own: CUR_REF, foe: CUR_REF })
+        const ra2 = rowsOf(e.side, fm)
+        const rb2 = rowsOf(e.foe, fm)
+        console.log('[era]', order[k] === 0 ? '攻' : '守', sk.tag || sk.raw || sk.name || '', '己方和', ra.front + ra.mid + ra.back, '→', ra2.front + ra2.mid + ra2.back, '敌方和', rb.front + rb.mid + rb.back, '→', rb2.front + rb2.mid + rb2.back)
+        continue
+      }
+      fire(sk, e.side, e.foe, tally, { own: CUR_REF, foe: CUR_REF })
+    }
   }
+  if (trace) trace('阵容技后')
 
   // 5) 军师技：静态已判定胜方与档位，这里只负责在技能之后结算
   //    增量参考值 = 发动时的当前值（314458 实测：历史修正 -306 = 10%×3062）
   for (let i = 0; i < pA.schemes.length; i++) fire(pA.schemes[i].sk, A, B, tally, { own: CUR_REF, foe: CUR_REF })
   for (let i = 0; i < pB.schemes.length; i++) fire(pB.schemes[i].sk, B, A, tally, { own: CUR_REF, foe: CUR_REF })
+  if (trace) trace('军师技后')
 
   // 6) 单挑：基础概率 50%（穷奇·背水一战类按持有者侧净加成调整，持有者被沉默则失效），
   //    双方前排武力最高者对决，败者武力 -50%（同武力攻方胜）
@@ -509,10 +535,10 @@ function runOnce(oursSide, enemySide, opt) {
     }
   }
 
-  // 7) 终局：三排 2/3 多数制。
-  //    2026-12-05 四场黔王之战实测定案：第3/4场总战力更低的一方靠「前/中/后三排 2:1 多数」获胜
-  //    （第4场防守方总值 26331 > 进攻方 23191、主战 21240 > 20191 仍败），总战力判定无法解释。
-  //    三排 1:1:1 平局时按总战力收尾（保留 ±noise 浮动作平局裁决）。
+  // 7) 终局：三排最终战力之和直接比较，数值高者胜（2026-12-05 用户定案口径）。
+  //    实战复核：第4场攻方三排和 20191 > 守方 18953 → 攻胜；此前面板「总战力 26331 > 23191」
+  //    之所以矛盾，是面板总值掺了防守×120%等参战系数，战场三排之和攻方本就更高。
+  //    三排之和完全相等（镜像等）时按 ±noise 浮动裁决。
   const res = packResult(A, B, {
     winner: 'draw',
     startOurs: startOurs,
@@ -539,8 +565,8 @@ function runOnce(oursSide, enemySide, opt) {
     mid: ro.mid > re.mid ? 1 : 0,
     back: ro.back > re.back ? 1 : 0,
   }
-  if (rowWin > rowLose) res.winner = 'ours'
-  else if (rowLose > rowWin) res.winner = 'enemy'
+  if (ro.total > re.total) res.winner = 'ours'
+  else if (re.total > ro.total) res.winner = 'enemy'
   else {
     const pa2 = ro.total * (1 + (rnd() * 2 - 1) * noise)
     const pb2 = re.total * (1 + (rnd() * 2 - 1) * noise)
