@@ -8,6 +8,7 @@
 // 协同口径：评估（全量模拟）已计入羁绊/阵营加成，短名单排序与羁绊骨架负责把
 // 「协同强但面板数值平平」的英雄带进候选，避免搜索一味堆单体战力总和。
 const teamBuffData = require('../data/teamBuff.js')
+const eraSkillData = require('../data/eraSkill.js')
 // 号位规则沿用客户端：前排[1,4,7,10,13,16] 中排[2,5,8,11,14,17] 后排[3,6,9,12,15,18]
 const EVO_RE = /^(飞仙|戏魂|黄金甲)·/
 const ROWS = { back: [0, 1, 2, 3, 4, 5], mid: [6, 7, 8, 9, 10, 11], front: [12, 13, 14, 15, 16, 17] }
@@ -83,6 +84,10 @@ function createJob(opts) {
   } catch (e) {
     focusRow = null
   }
+  // 敌方各排战力（均值）：减益价值折算的基数——削敌方一排 N% ≈ 等效 N%×该排战力的净差收益
+  const enemyRowVal = { front: 0, mid: 0, back: 0 }
+  if (enemyRows) enemyRows.forEach((x) => { enemyRowVal[x.row] = x.v })
+  const enemyRowSum = enemyRowVal.front + enemyRowVal.mid + enemyRowVal.back
 
   // ---------- 候选池：排除 NPC/神话系与被屏蔽英雄，同名（含进化卡）取品质最高的一张 ----------
   const bestByName = {}
@@ -116,8 +121,11 @@ function createJob(opts) {
         ok = cnt >= ft.number
       }
       if (!ok) return
-      const m = String(ft.effect || '').match(/\d+(?:\.\d+)?%/g)
-      if (m) m.forEach((s) => { sum += parseFloat(s) })
+      // 带符号提取：我方 +N%/−N% 原号计入；敌方 ±N% 反号（削敌方=收益）
+      const eff = String(ft.effect || '')
+      const foe = /(敌方|敌军)/.test(eff)
+      const m = eff.match(/([+-]?\d+(?:\.\d+)?)%/g)
+      if (m) m.forEach((s) => { const v = parseFloat(s); sum += foe ? -v : v })
     })
     return sum
   }
@@ -136,34 +144,88 @@ function createJob(opts) {
     if (c < 3) return 0
     return BUFF[Math.min(c, 10)] || 0
   }
+  // 时代技能（阵营人数 3/6/10 档解锁）的价值：带符号、分敌我——
+  // 我方 ±N% 原号、敌方 ±N% 反号（削敌方/防敌方增益都算收益）。
+  // 阵营引导因此不只看 buff 档位，凑档解锁强减益技（破军/惑心类）同样有吸引力
+  function eraSkillPts(era, c) {
+    let sum = 0
+    ;[3, 6, 10].forEach((tier) => {
+      if (c < tier) return
+      const sk = eraSkillData.filter((s) => s.era === era && s.tier === tier)[0]
+      if (!sk) return
+      String(sk.desc || '').split(/[\n;；]/).forEach((line) => {
+        if (!/武力|智力/.test(line)) return
+        const foe = /(敌方|敌军)/.test(line)
+        const m = line.match(/([+-]?\d+(?:\.\d+)?)%/g)
+        if (m) m.forEach((s) => { const v = parseFloat(s); sum += foe ? -v : v })
+      })
+    })
+    return sum
+  }
   function eraPctFor(era) {
     if (!era || era === '神话') return 0
     let c = eraCntPool[era] || 0
+    const merged = (cnt) => {
+      let cc = cnt
+      if (peakPool) {
+        let best = 0
+        Object.keys(eraCntPool).forEach((e) => { if (eraCntPool[e] > best) best = eraCntPool[e] })
+        if (cc === best) cc += peakPool
+      }
+      return cc
+    }
     if (era === '巅峰') {
       let best = 0
       Object.keys(eraCntPool).forEach((e) => { if (eraCntPool[e] > best) best = eraCntPool[e] })
-      return eraBuffPct(best + peakPool)
+      const mc = best + peakPool
+      return eraBuffPct(mc) + eraSkillPts(eraCntPool && Object.keys(eraCntPool).length ? Object.keys(eraCntPool).find((e) => eraCntPool[e] === best) || era : era, mc)
     }
-    if (peakPool) {
-      let best = 0
-      Object.keys(eraCntPool).forEach((e) => { if (eraCntPool[e] > best) best = eraCntPool[e] })
-      if (c === best) c += peakPool
-    }
-    return eraBuffPct(c)
+    const mc = merged(c)
+    return eraBuffPct(mc) + eraSkillPts(era, mc)
+  }
+  // 英雄技能减益价值：敌方百分比削弱/钉底（必定取最小值）→ 折算等效战力点数。
+  // 只做排序引导（目标就是拉大攻守净差，裁判仍是全量模拟）
+  function debuffPtsOf(desc) {
+    const pts = { front: 0, mid: 0, back: 0, all: 0 }
+    String(desc || '').split(/[\n;；]/).forEach((line) => {
+      if (!/(敌方|敌军)/.test(line) || !/武力|智力/.test(line)) return
+      // 触发概率折算：「60%概率敌军后排智力-60%」按 0.6 计，且剔除概率数字本身
+      let prob = 1
+      let rest = line
+      const pm = line.match(/(\d+(?:\.\d+)?)%概率/)
+      if (pm) { prob = parseFloat(pm[1]) / 100; rest = line.replace(pm[0], '') }
+      let row = null
+      if (/前排/.test(rest)) row = 'front'
+      else if (/中排/.test(rest)) row = 'mid'
+      else if (/后排/.test(rest)) row = 'back'
+      const base = row ? enemyRowVal[row] : enemyRowSum
+      let gain = 0
+      const m = rest.match(/([+-]?\d+(?:\.\d+)?)%/g)
+      if (m) m.forEach((s) => { gain += prob * (-parseFloat(s)) / 100 * base })
+      if (/必定取最小值/.test(rest)) gain += prob * 0.25 * base
+      if (row) pts[row] += gain
+      else pts.all += gain
+    })
+    return pts
   }
   const scored = Object.keys(bestByName).map((bn) => {
     const h = bestByName[bn]
     const f = avg(h.force)
     const i = avg(h.iq)
     const desc = (h.skill && h.skill.desc) || ''
-    // 协同乘数：可激活羁绊 pct + 阵营档位 pct（池内搭档视为可凑齐，搭档自身也会被同样放大）
+    // 协同乘数：可激活羁绊 pct + 阵营档位/时代技 pct（池内搭档视为可凑齐，搭档自身也会被同样放大）
     const syn = (bondPctOf(h, poolBases) + eraPctFor(h.era)) / 100
+    // 减益价值：敌方削弱折算等效点数，按目标排加进对应排序键（每键封顶，避免淹没数值排序）
+    const dp = debuffPtsOf(desc)
+    const dpT = dp.front + dp.mid + dp.back + dp.all
     return {
-      h: h, f: f, i: i, syn: syn,
+      h: h, f: f, i: i, syn: syn, dp: dp, dpT: dpT,
+      // 减益价值不直接进排序键（会挤占数值型候选、消耗预算），
+      // 通过 util 入围 + 重点排平手裁决 + 退火全库采样生效
       front: f * (1 + syn) * 1.5,
       mid: (f + i) * (1 + syn),
       back: i * (1 + syn),
-      util: /(敌方|敌军)/.test(desc) ? 1 : 0,
+      util: /(敌方|敌军)/.test(desc) ? 2 : 0,
     }
   })
   const sortBy = (key) => scored.slice().sort((a, b) => b[key] - a[key]).map((x) => x.h)
@@ -191,7 +253,8 @@ function createJob(opts) {
   if (focusRow) {
     const focusFirst = scored
       .filter((x) => rowHit(x.h, focusRow) > 0)
-      .sort((a, b) => (rowHit(b.h, focusRow) - rowHit(a.h, focusRow)) || ((b.f + b.i) - (a.f + a.i)))
+      .sort((a, b) => (rowHit(b.h, focusRow) - rowHit(a.h, focusRow)) || ((b.f + b.i + b.dpT) - (a.f + a.i + a.dpT)))
+      .slice(0, 12)
       .map((x) => x.h)
     SHORT[focusRow] = uniq(focusFirst.concat(SHORT[focusRow]))
   }
