@@ -1899,6 +1899,8 @@ Page({
     const pet = pets[0]
     const scope = 'Lv' + this.data.petLvOurs
     let job
+    // dynEval 必须声明在 try 外：tick/verifyTick 闭包在 try 外引用它（块级 const 捕获不到）
+    let dynEval = null
     try {
       // 动态评估：用真实战斗模拟的三排和净差评判候选，口径与「这一仗谁赢」一致。
       // 静态 calcAll 不算单挑腰斩，面对偏科强阵（敌方前排超高）时会误判，
@@ -1907,7 +1909,7 @@ Page({
       const dynLVE = this.data.petLvEnemy
       const dynRank = this.data.rankOurs
       const dynRankE = this.data.rankEnemy
-      const dynEval = (oursSlots, enemySlotsForEval) => {
+      dynEval = (oursSlots, enemySlotsForEval) => {
         const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
         const sides = buildBattleSides(oursSlots, foeSlots, dynLV, dynLVE, dynRank, dynRankE)
         // 4 场足够定方向（田忌赛马是碾压性策略），固定种子保证可复现；
