@@ -143,7 +143,8 @@
         <view wx:for="{{petLvPresets}}" wx:key="*this" class="pet-chip {{petLvEnemy === item ? 'on' : ''}}" bindtap="pickPetLvEnemy" data-v="{{item}}">{{item}}</view>
       </view>
     </view>
-    <view class="pet-pick-sel">技能档位（按 Lv{{petPick.lv}} 生效）：{{petPick.tierLabel}}</view>
+    <view class="pet-pick-sel">我方技能档位（按 Lv{{petPick.lv}} 生效）：{{petPick.tierLabel}}</view>
+    <view class="pet-pick-sel">敌方技能档位（按 Lv{{petLvEnemy}} 生效）：{{enemyPetTierLabel}}</view>
   </view>
   <view class="gen-row">
     <view class="code-btn main gen-btn {{genRunning ? 'busy' : ''}}" bindtap="generateCounter">{{genRunning ? '搜索中…' : '⚡ 生成克制阵容'}}</view>

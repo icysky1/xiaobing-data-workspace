@@ -1462,6 +1462,7 @@ Page({
     // 神兽等级：我方 / 敌方分开设置（技能档位按等级取，110 = 满档）
     petLvOurs: PET_LV_MAX,
     petLvEnemy: PET_LV_MAX,
+    enemyPetTierLabel: '',
     // 神兽等级快捷档（技能档位按等级取，110 = 满档）
     petLvPresets: [1, 30, 60, 90, 110],
     // 官阶（势力职位）加成：我方/敌方各自选择品阶，武力智力各加对应百分比
@@ -1514,15 +1515,17 @@ Page({
       savedRankE = Number(wx.getStorageSync('xb-rank-enemy')) || 0
     } catch (e) {}
     const normRank = (v) => (RANK_OPTIONS.some((x) => x.v === v) ? v : 0)
+    const initPetLvE = normPetLv(savedPetLvE || PET_LV)
     this.setData({
       board: withSlotNo(this.model.ours.slots),
       petPick: this.buildPetPickState(savedPetId, true, PET_LV),
       petLvOurs: PET_LV,
-      petLvEnemy: normPetLv(savedPetLvE || PET_LV),
+      petLvEnemy: initPetLvE,
       rankOurs: normRank(savedRankO),
       rankEnemy: normRank(savedRankE),
       battleSims: this.normBattleSims(savedSims),
     })
+    this.setData({ enemyPetTierLabel: this.enemyPetTierLabel(initPetLvE) })
     this.recalc()
   },
 
@@ -1769,6 +1772,16 @@ Page({
     const p = petAll.filter((x) => x.id === id)[0] || petAll[0]
     return p ? [p] : []
   },
+  // 敌方神兽的技能档位展示：敌方阵容里摆的那只兽 + 用户输入的敌方等级
+  enemyPetTierLabel(lv) {
+    const slots = (this.model && this.model.enemy && this.model.enemy.slots) || []
+    const su = slots.filter((s) => s.unit && s.unit.kind === 'pet')[0]
+    if (!su) return '敌方未上阵神兽'
+    const p = petAll.filter((x) => x.id === su.unit.id)[0]
+    if (!p) return '敌方神兽档位未知'
+    const tiers = petSkillTiers(p, normPetLv(lv))
+    return (su.unit.name || '神兽') + '：' + (tiers.length ? tiers.map((t) => t.name + ' Lv' + t.tier + '/' + t.tiers).join(' · ') : '该兽无技能')
+  },
   togglePetPick() {
     const pp = this.data.petPick
     this.setData({ petPick: this.buildPetPickState(pp.id, !pp.open, pp.lv) })
@@ -1791,7 +1804,12 @@ Page({
   // 我方神兽等级：技能按这一级取档（1~110）
   commitPetLv(raw) {
     const s = String(raw == null ? '' : raw).trim()
-    if (!s) return this.data.petPick.lv
+    if (!s) {
+      // 清空输入：恢复上一次已提交的等级，避免受控 value 空着
+      const cur = normPetLv(this.data.petLvOurs)
+      this.setData({ 'petPick.lv': cur })
+      return cur
+    }
     const v = normPetLv(s)
     if (String(v) !== s) wx.showToast({ title: '神兽等级取 1~110', icon: 'none' })
     this.savePetPick(this.data.petPick.id, v)
@@ -1800,9 +1818,19 @@ Page({
   onPetLvInput(e) {
     this.commitPetLv(e.detail.value)
   },
-  // 只记录输入、不 setData（避免 value 覆盖导致光标乱跳）
+  // 受控回写：预览面板（H5 模拟）里 value 严格受控，不 setData 就逐字被覆盖 → 输入不进去。
+  // 真机上回写「与输入完全相同」的字符串不会导致光标跳动，故两边通用。
+  // 同时按输入值实时更新技能档位（根据用户输入判断神兽技能等级）。
   onPetLvTyping(e) {
-    this._petLvInput = e.detail.value
+    const v = e.detail.value
+    this._petLvInput = v
+    const pp = this.data.petPick
+    const preview = this.buildPetPickState(pp.id, pp.open, normPetLv(v))
+    this.setData({
+      'petPick.lv': v,
+      'petPick.tierLabel': preview.tierLabel,
+      'petPick.tiers': preview.tiers,
+    })
   },
   pickPetLv(e) {
     this.commitPetLv(e.currentTarget.dataset.v)
@@ -1810,10 +1838,14 @@ Page({
   // 敌方神兽等级（与我方分开）
   commitPetLvEnemy(raw) {
     const s = String(raw == null ? '' : raw).trim()
-    if (!s) return this.data.petLvEnemy
+    if (!s) {
+      const cur = normPetLv(this.data.petLvEnemy)
+      this.setData({ petLvEnemy: cur, enemyPetTierLabel: this.enemyPetTierLabel(cur) })
+      return cur
+    }
     const v = normPetLv(s)
     if (String(v) !== s) wx.showToast({ title: '神兽等级取 1~110', icon: 'none' })
-    this.setData({ petLvEnemy: v })
+    this.setData({ petLvEnemy: v, enemyPetTierLabel: this.enemyPetTierLabel(v) })
     try {
       wx.setStorageSync('xb-pet-lv-e', v)
     } catch (e) {}
@@ -1823,8 +1855,11 @@ Page({
   onPetLvEnemyInput(e) {
     this.commitPetLvEnemy(e.detail.value)
   },
+  // 同我方：受控回写，保证预览面板可逐字输入；档位随输入实时更新
   onPetLvEnemyTyping(e) {
-    this._petLvEnemyInput = e.detail.value
+    const v = e.detail.value
+    this._petLvEnemyInput = v
+    this.setData({ petLvEnemy: v, enemyPetTierLabel: this.enemyPetTierLabel(v) })
   },
   pickPetLvEnemy(e) {
     this.commitPetLvEnemy(e.currentTarget.dataset.v)
