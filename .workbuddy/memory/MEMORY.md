@@ -10,3 +10,7 @@
 - 优化器骨架竞赛：镜像骨架（敌方英雄反打+兽放敌方兽位）是众生平等下最稳起点；seeds 阶段每骨架试兽@前排/后排变体；单兽也精扫 18 格。
 - 回归脚本：tools/test-real-battles.js（四场实战复现）、test-counter-final.js（镜像九婴vs帝江 净差+5597）、test-optimizer.js（≥手工最优3551）、test-lineup23-weight.js、test-pet-skills.js、test-scheme-weaken.js。
 - Git 提交用临时身份 git -c user.name="WorkBuddy" -c user.email="workbuddy@local"，每次改动留回滚点。
+
+## 增幅机制（2026-12-05 实战4实锤）
+- 「受到所有技能加成效果+50%」：被增幅单位后续技能正增量×1.5，负增量不放大；号位技/阵营技都放大。battleSim fireRaw amp 分支 + applyActiveDelta 乘数，报文由 sidePackets kind:'amp' 提供。
+- computeSide trace 模式必须剔除 amp 效果：静态期望折算（随机1名+50%→全体×1.1）与动态实放双重计入，且经 era 快照复利放大。静态面板折算保留。
