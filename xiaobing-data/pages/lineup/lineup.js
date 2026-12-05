@@ -2420,7 +2420,9 @@ Page({
     })
     const compare = { has: r.has, ours: pack('ours'), enemy: pack('enemy'), verdict: r.verdict, kind: r.kind, rows: cmpRows }
     // 阵容一变，之前的推演结果就作废
-    this.setData({ compare, battleRes: null })
+    // 敌方神兽档位标签也从当前敌方 slots 重算：导入阵容码/换兽后必须跟着变，
+    // 否则会一直显示旧神兽（如导入麒麟阵容仍显示帝江）。
+    this.setData({ compare, battleRes: null, enemyPetTierLabel: this.enemyPetTierLabel(this.data.petLvEnemy) })
     this.showDetail(this.data.side)
     this.refreshMyCode()
   },
