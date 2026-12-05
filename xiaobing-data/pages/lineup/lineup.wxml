@@ -204,7 +204,6 @@
 <!-- 实战推演：按实战流程 Monte Carlo -->
 <view class="card code-card">
   <view class="lab">🎲 实战推演 · 被动 → 号位技能 → 阵容技能 → 军师技 → 单挑 → 比拼</view>
-  <view class="bs-sub">官方「众生平等」规则：所有英雄 1 级基础数值；羁绊、阵营、阵容、技能及神兽效果正常生效；科技、英雄星级、神器等养成不生效；兵书阵营克制仅在普通称王战计入，众生平等不计入 —— 本模拟器口径与此一致</view>
   <view class="bs-sims">
     <text class="bs-sims-lab">推演场次</text>
     <view class="pet-chips">
@@ -258,7 +257,6 @@
     <view class="bs-bar">
       <view class="bs-bar-o" style="width:{{battleRes.winPct}}%"></view>
     </view>
-    <view class="bs-sub">流程：阵营/羁绊被动 → 号位 1→18 交替出手（低号位先动 → 控制能压住还没出手的人）→ 阵容技能（先手方先全放）→ 军师技 → 50% 前排单挑（败者武力-50%）→ 比终局战力。本场平均压掉对方 {{battleRes.avgSilencedEnemy}} 人的技能、被压 {{battleRes.avgSilencedOurs}} 人</view>
     <view class="bs-row" wx:for="{{battleRes.lines}}" wx:key="k">
       <text class="bs-k" style="color:{{item.c}}">{{item.k}}</text>
       <text class="bs-v">{{item.v}}</text>
