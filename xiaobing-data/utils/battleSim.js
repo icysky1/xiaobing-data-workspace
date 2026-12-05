@@ -45,7 +45,7 @@
 // ---------------------------------------------------------------------------
 
 const DEFAULTS = {
-  noise: 0.02, // 终局比拼的战斗内浮动（±2%）
+  noise: 0.02, // 终局平局裁决（三排 1:1:1 时）的战斗内浮动（±2%）；三排分出胜负时不用
   finalMult: 1, // 2026-12-03 去掉「主战/防守 +100%」全局 ×2，按结算原值（1 倍）
   instantRatio: 0.5, // 秒杀线：弱方 power / 强方 power ≤ 0.5（2 倍）即秒杀
 }
@@ -509,7 +509,10 @@ function runOnce(oursSide, enemySide, opt) {
     }
   }
 
-  // 7) 终局：比战力
+  // 7) 终局：三排 2/3 多数制。
+  //    2026-12-05 四场黔王之战实测定案：第3/4场总战力更低的一方靠「前/中/后三排 2:1 多数」获胜
+  //    （第4场防守方总值 26331 > 进攻方 23191、主战 21240 > 20191 仍败），总战力判定无法解释。
+  //    三排 1:1:1 平局时按总战力收尾（保留 ±noise 浮动作平局裁决）。
   const res = packResult(A, B, {
     winner: 'draw',
     startOurs: startOurs,
@@ -518,10 +521,26 @@ function runOnce(oursSide, enemySide, opt) {
     o: o,
     fired: tally.fired,
   })
-  const pa2 = res.ours.total * (1 + (rnd() * 2 - 1) * noise)
-  const pb2 = res.enemy.total * (1 + (rnd() * 2 - 1) * noise)
-  res.winner = pa2 > pb2 ? 'ours' : pb2 > pa2 ? 'enemy' : 'draw'
   res.solo = solo
+  const ro = res.ours
+  const re = res.enemy
+  let rowWin = 0
+  let rowLose = 0
+  if (ro.front > re.front) rowWin++
+  else if (ro.front < re.front) rowLose++
+  if (ro.mid > re.mid) rowWin++
+  else if (ro.mid < re.mid) rowLose++
+  if (ro.back > re.back) rowWin++
+  else if (ro.back < re.back) rowLose++
+  res.rowWin = rowWin
+  res.rowLose = rowLose
+  if (rowWin > rowLose) res.winner = 'ours'
+  else if (rowLose > rowWin) res.winner = 'enemy'
+  else {
+    const pa2 = ro.total * (1 + (rnd() * 2 - 1) * noise)
+    const pb2 = re.total * (1 + (rnd() * 2 - 1) * noise)
+    res.winner = pa2 > pb2 ? 'ours' : pb2 > pa2 ? 'enemy' : 'draw'
+  }
   return res
 }
 
@@ -573,6 +592,7 @@ function createJob(opts) {
   const acc = {
     n: 0, win: 0, lose: 0, draw: 0, fired: 0,
     solo: 0, soloOurs: 0,
+    rowWinOurs: 0, rowWinEnemy: 0, rowDecided: 0,
     silencedOurs: 0, silencedEnemy: 0,
     startOurs: 0, startEnemy: 0,
     ours: { front: 0, mid: 0, back: 0, total: 0, min: Infinity, max: -Infinity },
@@ -600,6 +620,9 @@ function createJob(opts) {
       instantKill: instant,
       soloRate: acc.solo / n,
       soloOursWinRate: acc.soloOurs / n,
+      avgRowWinOurs: Math.round((acc.rowWinOurs / n) * 100) / 100,
+      avgRowWinEnemy: Math.round((acc.rowWinEnemy / n) * 100) / 100,
+      rowDecidedRate: acc.rowDecided / n,
       startOurs: Math.round(acc.startOurs / n),
       startEnemy: Math.round(acc.startEnemy / n),
       avgFired: Math.round((acc.fired / n) * 10) / 10,
@@ -607,7 +630,7 @@ function createJob(opts) {
       avgSilencedEnemy: Math.round((acc.silencedEnemy / n) * 10) / 10,
       ours: wrap(acc.ours),
       enemy: wrap(acc.enemy),
-      stage: '被动 → 号位技能 → 阵容技能 → 军师技 → 单挑 → 比拼',
+      stage: '被动 → 号位技能 → 阵容技能 → 军师技 → 单挑 → 三排多数',
     }
   }
 
@@ -623,6 +646,9 @@ function createJob(opts) {
         acc.solo++
         if (r.solo.oursWin) acc.soloOurs++
       }
+      acc.rowWinOurs += r.rowWin || 0
+      acc.rowWinEnemy += r.rowLose || 0
+      if ((r.rowWin || 0) !== (r.rowLose || 0)) acc.rowDecided++
       acc.fired += r.fired
       acc.silencedOurs += r.silencedOurs
       acc.silencedEnemy += r.silencedEnemy
