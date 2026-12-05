@@ -1972,18 +1972,39 @@ Page({
         }
         return setTimeout(tick, 0)
       }
-      // 动态评估模式：用大场次验证最终阵容的真实胜率，供提示展示（口径=「这一仗谁赢」）
-      let verdict = null
-      if (dynEval) {
-        try {
-          const vs = buildBattleSides(job.toSlots(r.state), enemySlots, this.data.petLvOurs, this.data.petLvEnemy, this.data.rankOurs, this.data.rankEnemy)
-          const vjob = battleSim.createJob({ ours: vs.ours, enemy: vs.enemy, sims: 800, opt: {} })
-          let vr
-          do { vr = vjob.step(100) } while (!vr.done)
-          verdict = { winRate: vr.stats.winRate, ours: vr.stats.ours.total, enemy: vr.stats.enemy.total }
-        } catch (e) {}
+      // 动态评估模式：用大场次验证最终阵容的真实胜率，供提示展示（口径=「这一仗谁赢」）。
+      // 关键：验证也必须分片（setTimeout），不能同步 do-while 跑满——同步跑会让 UI 冻结，
+      // 表现为进度停在「神兽定位 1/1」不动（用户多次反馈的「卡住」真凶）。
+      if (!dynEval) {
+        return this.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
       }
-      this.applyGenerated(job, r, pet, Date.now() - t0, scope, verdict)
+      let vjob = null
+      try {
+        const vs = buildBattleSides(job.toSlots(r.state), enemySlots, this.data.petLvOurs, this.data.petLvEnemy, this.data.rankOurs, this.data.rankEnemy)
+        // 400 场足够给出提示胜率（±2.5%），比 800 场快一半
+        vjob = battleSim.createJob({ ours: vs.ours, enemy: vs.enemy, sims: 400, opt: {} })
+      } catch (e) {
+        return this.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+      }
+      const verifyTick = () => {
+        let vr
+        try {
+          vr = vjob.step(40)
+        } catch (e) {
+          return this.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+        }
+        if (!vr.done) {
+          const now = Date.now()
+          if (now - last > 300) {
+            last = now
+            this.setData({ genProgress: '⏳ 实战验证胜率…（' + Math.round((now - t0) / 1000) + 's）' })
+          }
+          return setTimeout(verifyTick, 0)
+        }
+        const verdict = { winRate: vr.stats.winRate, ours: vr.stats.ours.total, enemy: vr.stats.enemy.total }
+        this.applyGenerated(job, r, pet, Date.now() - t0, scope, verdict)
+      }
+      setTimeout(verifyTick, 0)
     }
     setTimeout(tick, 0)
   },
@@ -2006,7 +2027,7 @@ Page({
     if (!c || !c.has) return
     const om = (c.ours.total.min + c.ours.total.max) / 2
     const em = (c.enemy.total.min + c.enemy.total.max) / 2
-    // 动态评估模式：以实战模拟（800场）的胜率与三排和净差为准，口径=「这一仗谁赢」。
+    // 动态评估模式：以实战模拟（400场）的胜率与三排和净差为准，口径=「这一仗谁赢」。
     // 静态面板净差不含单挑腰斩，面对偏科强阵会误判，故仅作 fallback。
     let head
     if (verdict) {
