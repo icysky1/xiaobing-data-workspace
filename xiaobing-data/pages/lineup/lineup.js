@@ -1881,8 +1881,10 @@ Page({
     if (!enemySlots.filter((s) => s.unit).length) {
       return wx.showToast({ title: '先去敌方页签摆好阵容或导入阵容码', icon: 'none' })
     }
-    // 神兽：只用当前选定的那一只（等级已在面板里设定）
-    const pets = this.pickedPets()
+    // 神兽候选：放开全部神兽，让优化器在英雄定型后择优挑兽+格位。
+    // （2026-12-06：原逻辑只锁当前选中的一只，导致排除敌方英雄后的差异化阵容
+    //   因兽太弱打不赢，只能退回镜像。全部神兽按面板输入的等级取档。）
+    const pets = petAll.slice()
     if (!pets.length) {
       return wx.showToast({ title: '神兽数据为空，无法生成', icon: 'none' })
     }
@@ -1901,6 +1903,27 @@ Page({
     const scope = 'Lv' + this.data.petLvOurs
     let job
     try {
+      // 动态评估：用真实战斗模拟的三排和净差评判候选，口径与「这一仗谁赢」一致。
+      // 静态 calcAll 不算单挑腰斩，面对偏科强阵（敌方前排超高）时会误判，
+      // 导致生成「静态好看但实战打不赢」的阵容。固定种子由优化器注入，保证同一阵容结果可复现。
+      const dynLV = this.data.petLvOurs
+      const dynLVE = this.data.petLvEnemy
+      const dynRank = this.data.rankOurs
+      const dynRankE = this.data.rankEnemy
+      const dynEval = (oursSlots, enemySlotsForEval) => {
+        const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
+        const sides = buildBattleSides(oursSlots, foeSlots, dynLV, dynLVE, dynRank, dynRankE)
+        const job = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 16, opt: {} })
+        let rr
+        do { rr = job.step(100) } while (!rr.done)
+        const st = rr.stats
+        return {
+          // 主目标：三排和净差（连续值、无胜率的离散噪声）；叠加胜率做同分裁决
+          score: (st.ours.total - st.enemy.total) + (st.winRate - 0.5) * 200,
+          ours: st.ours.total,
+          enemy: st.enemy.total,
+        }
+      }
       job = lineupOptimizer.createJob({
         // 我方候选按我方神兽等级、敌方按敌方神兽等级
         calcAll: (model) => calcAll(model, this.data.petLvOurs, this.data.petLvEnemy, this.data.rankOurs, this.data.rankEnemy),
@@ -1912,6 +1935,7 @@ Page({
         pet: pet,
         pets: pets,
         bannedNames: bannedNames,
+        dynEval: dynEval,
         maxEvals: 1200,
         maxPasses: 2,
       })
@@ -1947,11 +1971,22 @@ Page({
         }
         return setTimeout(tick, 0)
       }
-      this.applyGenerated(job, r, pet, Date.now() - t0, scope)
+      // 动态评估模式：用大场次验证最终阵容的真实胜率，供提示展示（口径=「这一仗谁赢」）
+      let verdict = null
+      if (dynEval) {
+        try {
+          const vs = buildBattleSides(job.toSlots(r.state), enemySlots, this.data.petLvOurs, this.data.petLvEnemy, this.data.rankOurs, this.data.rankEnemy)
+          const vjob = battleSim.createJob({ ours: vs.ours, enemy: vs.enemy, sims: 800, opt: {} })
+          let vr
+          do { vr = vjob.step(100) } while (!vr.done)
+          verdict = { winRate: vr.stats.winRate, ours: vr.stats.ours.total, enemy: vr.stats.enemy.total }
+        } catch (e) {}
+      }
+      this.applyGenerated(job, r, pet, Date.now() - t0, scope, verdict)
     }
     setTimeout(tick, 0)
   },
-  applyGenerated(job, r, pet, cost, scope) {
+  applyGenerated(job, r, pet, cost, scope, verdict) {
     const slots = job.toSlots(r.state)
     const usedPet = r.pet || pet
     this._prevOurs = this.model.ours.slots.slice()
@@ -1970,11 +2005,21 @@ Page({
     if (!c || !c.has) return
     const om = (c.ours.total.min + c.ours.total.max) / 2
     const em = (c.enemy.total.min + c.enemy.total.max) / 2
-    const gap = Math.round(om - em)
-    // 胜负判定与实战一致：三排最终战力之和直接比较 → 总战力净差定胜负
-    const head = gap > 0
-      ? '✅ 已找到可战胜敌方的阵容！三排和净差 +' + gap
-      : '⚠️ 仍处下风，三排和净差 ' + gap + '。若阵容里有你没有的英雄，点开「屏蔽英雄」标记后重试'
+    // 动态评估模式：以实战模拟（800场）的胜率与三排和净差为准，口径=「这一仗谁赢」。
+    // 静态面板净差不含单挑腰斩，面对偏科强阵会误判，故仅作 fallback。
+    let head
+    if (verdict) {
+      const wr = Math.round(verdict.winRate * 100)
+      const dgap = Math.round(verdict.ours - verdict.enemy)
+      head = wr >= 50
+        ? '✅ 已找到可战胜敌方的克制阵容！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
+        : '⚠️ 该阵容实战模拟胜率 ' + wr + '%，仍偏弱。可点开「屏蔽英雄」换掉没有的卡后重试'
+    } else {
+      const gap = Math.round(om - em)
+      head = gap > 0
+        ? '✅ 已找到可战胜敌方的阵容！三排和净差 +' + gap
+        : '⚠️ 仍处下风，三排和净差 ' + gap + '。若阵容里有你没有的英雄，点开「屏蔽英雄」标记后重试'
+    }
     // 屏蔽面板：展示本次生成阵容里的具体卡（含「黄金甲·」等前缀），用户按卡屏蔽
     const uniqNames = []
     slots

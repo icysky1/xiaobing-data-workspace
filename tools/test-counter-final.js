@@ -48,6 +48,8 @@ const job = opt.createJob({
   makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
   heroesMap: L.heroesMap, enemySlots: enemySlots,
   pet: yj, pets: [yj], maxEvals: 1200, maxPasses: 2,
+  // 本脚本测「镜像基准」（允许照抄敌方），保留旧语义；页面克制生成默认排除敌方英雄
+  excludeEnemyHeroes: false,
 })
 console.log('敌方三排：', job.enemyRows.map((x) => x.label + '=' + x.v).join(' '), '→ 重点排', job.focusRow)
 const t0 = Date.now()

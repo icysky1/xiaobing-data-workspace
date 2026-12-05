@@ -25,6 +25,24 @@ const PET_SCREEN_TOP = 10
 function baseName(n) {
   return String(n || '').replace(EVO_RE, '')
 }
+// 固定种子 PRNG（mulberry32）：动态评估时把 Math.random 临时替换，
+// 让「同一套阵容」的战斗结果可复现——否则爬山/退火会因采样噪声反复横跳。
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+function hashSlots(slots) {
+  let h = 2166136261
+  slots.forEach((u, i) => {
+    const s = u ? (u.name || String(u.id || 'p')) + '#' + i : '-'
+    for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619) }
+  })
+  return h >>> 0
+}
 function avg(v) {
   return v && v.length ? (v[0] + v[1]) / 2 : 0
 }
@@ -61,6 +79,16 @@ function createJob(opts) {
   // 用户屏蔽的英雄：按精确卡名屏蔽（如「黄金甲·精卫」），不影响同武将的其他卡（如基础「精卫」）
   const bannedNames = {}
   ;(opts.bannedNames || []).forEach((n) => { if (n) bannedNames[n] = 1 })
+  // 2026-12-06 克制阵容必须区别于敌方：自动把敌方在阵英雄排除出我方候选池。
+  // 众生平等口径下「照抄敌方」恰好是静态净差最优，且镜像骨架原本排在种子最前，
+  // 导致每次生成都收敛到「除神兽外与敌方逐号位相同」的镜像，而非真正的克制阵容。
+  // 排除后镜像骨架因 mirN<8 自动失效，搜索被迫用差异化英雄去针对敌方。
+  if (opts.excludeEnemyHeroes !== false && enemySlots) {
+    enemySlots.forEach((s) => {
+      const u = s && s.unit
+      if (u && u.kind !== 'pet' && u.name) bannedNames[u.name] = 1
+    })
+  }
   const maxEvals = opts.maxEvals || 1100
   const maxPasses = opts.maxPasses || 3
 
@@ -282,9 +310,25 @@ function createJob(opts) {
     })
     return slots
   }
+  // 动态评估回调（可选）：注入后 evaluate 改用真实战斗模拟的净差作为目标。
+  // 静态 calcAll 不算单挑腰斩，面对「敌方前排超高」的偏科阵容时与实战胜负严重脱节
+  // （静态净差 +1974 却动态胜率 0%）。动态评估让搜索直接发现「弃前排堆中排」的克制策略。
+  // 回调签名 dynEval(oursSlots, enemySlots) -> { score, ours, enemy }，由调用方按 sims 场次实现。
+  const dynEval = opts.dynEval || null
   function evaluate(state) {
     stats.evals++
     if (stats.evals > maxEvals + budgetBonus) truncated = true
+    if (dynEval) {
+      const slots = toSlots(state)
+      // 固定种子：同一阵容每次评估结果一致，避免采样噪声让搜索横跳
+      const savedRandom = Math.random
+      Math.random = mulberry32(hashSlots(slots))
+      try {
+        return dynEval(slots, enemyModel)
+      } finally {
+        Math.random = savedRandom
+      }
+    }
     const r = calcAll({ ours: { slots: toSlots(state) }, enemy: enemyModel })
     const om = (r.ours.total.min + r.ours.total.max) / 2
     const em = (r.enemy.total.min + r.enemy.total.max) / 2
