@@ -263,15 +263,28 @@ function parseDesc(text) {
   const out = []
   const unq = []
   if (!text) return { out, unq }
+  // 已核对等价于引擎默认行为、无需数值化的机制子句（不进 unq，避免污染统计）：
+  //   单挑"必定出战"：引擎单挑本就取「前排武力最高英雄」（topFront），与官方描述一致
+  const RECOGNIZED = [/单挑.*必定出战/]
+  let pending = '' // 行尾冒号的作用域前导行（乘黄·挺进 / 马交·掠影式换行写法）
   String(text).split(/[\n;；]/).forEach((line) => {
-    if (!line.trim()) return
-    // 整句解析：游戏文案里"随机N名敌方英雄""我方随机3名"这类限定词必须与作用域同句，
-    // 否则拆分后阵营/随机性会丢失（全库 723 行中无一行真的包含两个并列作用域）
-    const sub = stripLabel(line.trim())
+    let sub = stripLabel(line.trim())
+    if (!sub) return
+    // "我军中排武智之和最高的2名英雄：" → 作用域单独成行，与下一行效果拼接后统一解析
+    if (/^[^：:]{1,40}[：:]$/.test(sub) && TARGET_KW.test(sub)) {
+      pending = sub.slice(0, -1)
+      return
+    }
+    if (pending) {
+      sub = pending + '：' + sub
+      pending = ''
+    }
     const eff = parseClause(sub)
     if (eff) {
       eff.raw = sub
       out.push(eff)
+    } else if (RECOGNIZED.some((rx) => rx.test(sub))) {
+      // 机制子句已等价实现，静默
     } else if (/武力|智力/.test(sub)) {
       unq.push(sub)
     }
@@ -339,9 +352,10 @@ function parseSel(scopePart) {
     const nos = sm2[1].split(/[、，,\s]+/).map((x) => parseInt(x, 10)).filter((x) => x >= 1 && x <= 18)
     if (nos.length) return { kind: 'slots', nos, gender }
   }
-  // 拥有"XX"技能的英雄（军师技系列：龙胆/统帅/涅槃/隐刃等，按英雄技能名判定）
-  const km = scopePart.match(/拥有[“"']?([^”"'：:的]{1,6})[”"']?(?:技能)?的英雄/)
-  if (km) return { kind: 'skillName', sname: km[1], gender }
+  // 拥有"XX"技能的英雄（军师技系列：龙胆/统帅/涅槃/隐刃等，按英雄技能名判定）；
+  // 也支持【A/B/C】多技能名写法（水灵·水之守护：拥有【神算/鬼谋/谋定】技能的英雄）
+  const km = scopePart.match(/拥有[“"'【『「]?([^”"'：:的】』」]{1,8}?)[”"'】』」]?(?:技能)?的英雄/)
+  if (km) return { kind: 'skillName', snames: km[1].split(/[、/／]/), gender }
   // 人数最多的阵营（神兽技：婴啼摄魂/洪泉烈焰类；目标侧阵营数在 resolvePool 里按 findMainEra 口径算）
   if (/人数最多的阵营/.test(scopePart)) return { kind: 'eraMax', gender }
   // 同位置/同排 = 持有者所在排（英雄或神兽）
@@ -410,10 +424,26 @@ function parseClause(sub) {
       dyn: { base: parseFloat(dm[1]), gender: dm[2] === '男性' ? 1 : dm[2] === '女性' ? 2 : 'opp', k: parseFloat(dm[3]), sign },
     }
   }
+  // 4b) 数量公式2："武力智力+（我军中排上阵人数*5）%"（雷兽·雷泽/天雷降世）。
+  //     人数口径是【持有者侧】的中排上阵英雄数（减益目标是敌军时，人数仍数我方中排）
+  const mc = s.match(/([+＋\-−])\s*[（(]\s*(?:我军|我方|我)?中排上阵(?:人数|数量)\s*[*×]\s*(\d+(?:\.\d+)?)\s*[）)]\s*%/)
+  if (mc) {
+    return {
+      type: 'buff',
+      side,
+      sel: parseSel(scopeOf(s)),
+      prob,
+      attrs: [{ a: 'fi', v: 0, pct: true }],
+      dyn: { midCount: true, k: parseFloat(mc[2]), sign: mc[1] === '-' || mc[1] === '−' ? -1 : 1 },
+    }
+  }
+  // 6b) 单挑触发概率提升（穷奇·背水一战）：静态无数值增量；推演按本方净加成调整单挑概率
+  const sb = s.match(/单挑触发概率\s*\+\s*(\d+(?:\.\d+)?)\s*%/)
+  if (sb) return { type: 'soloBoost', side: 'own', v: parseFloat(sb[1]) / 100, prob, sel: { kind: 'none' } }
   // 6) 军师技相关（众生平等计入军师技：等级由双方后排智力比值决定）
   const ab = s.match(/我方军师技[::]?\s*效果\s*\+\s*(\d+(?:\.\d+)?)\s*%/)
   if (ab) return { type: 'schemeBoost', side: 'own', v: parseFloat(ab[1]) / 100, prob, sel: { kind: 'none' } }
-  const wk = s.match(/敌军的?军师技效果\s*-\s*(\d+(?:\.\d+)?)\s*%/)
+  const wk = s.match(/敌[方军]的?军师技效果\s*-\s*(\d+(?:\.\d+)?)\s*%/)
   if (wk) return { type: 'schemeWeaken', side: 'enemy', v: parseFloat(wk[1]) / 100, prob, sel: { kind: 'none' } }
   if (/无视敌军的?军师技/.test(s)) {
     const sel = parseSel(scopeOf(s))
@@ -483,13 +513,14 @@ function resolvePool(eff, units, holderUnit) {
     if (no > 18) return { pool: [], scale: 1 }
     return { pool: gf(heroes.filter((u) => slotNoOf(u.slotIdx, u.row) === no)), scale: 1 }
   }
-  // 拥有"XX"技能的英雄（按英雄技能名匹配）
+  // 拥有"XX"技能的英雄（按英雄技能名匹配，多技能名任一命中即可）
   if (sel.kind === 'skillName') {
+    const names = sel.snames || (sel.sname ? [sel.sname] : [])
     return {
       pool: gf(heroes.filter((u) => {
         const h = heroesMap[u.id]
         const sn = (h && h.skill && h.skill.name) || ''
-        return sn.indexOf(sel.sname) >= 0
+        return names.some((nm) => nm && sn.indexOf(nm) >= 0)
       })),
       scale: 1,
     }
@@ -515,8 +546,14 @@ function resolvePool(eff, units, holderUnit) {
   return { pool: [], scale: 1 }
 }
 
-// "4+男性数量*0.3" 这类随人数变化的百分比
-function dynValue(dyn, units, holderUnit) {
+// 数量公式随人数变化的百分比。eff._srcUnits = 效果持有者侧的单位集合（collectSide 打标），
+// 「中排上阵人数」这类口径恒按持有者侧数（雷兽减益目标是敌军，人数仍数我方中排）
+function dynValue(eff, units, holderUnit) {
+  const dyn = eff.dyn
+  if (dyn.midCount) {
+    const src = (eff._srcUnits || units).filter((u) => u.kind === 'hero' && u.row === 'mid')
+    return (dyn.sign * src.length * dyn.k) / 100
+  }
   let list = units.filter((u) => u.kind === 'hero')
   if (dyn.gender === 'opp') {
     if (!holderUnit || !holderUnit.gender) return 0
@@ -579,11 +616,12 @@ function applyEffect(eff, units, holderUnit, incoming, mult) {
   }
   if (eff.type === 'silence') return // 在 computeSide 中统一处理
   if (eff.type === 'schemeBoost' || eff.type === 'schemeWeaken') return // 在 buildScheme 中统一结算
+  if (eff.type === 'soloBoost') return // 单挑触发概率：推演侧结算，静态无数值增量
   const { pool, scale } = resolvePool(eff, units, holderUnit)
   if (!pool.length) return
   pool.forEach((u) => {
     eff.attrs.forEach((at) => {
-      let v = eff.dyn ? dynValue(eff.dyn, units, holderUnit) : at.v
+      let v = eff.dyn ? dynValue(eff, units, holderUnit) : at.v
       v = v * scale * eff.prob * m
       if (incoming && v < 0) {
         // 免负面只挡「英雄技能」负面（314458 实测：大音希声免伤的盘古仍被军师技历史修正命中 -306）
@@ -823,6 +861,8 @@ function collectSide(slots, petLv, rankPct, rankInBase) {
   detail.eraLines = eraLines
   detail.totalBuffPct = Math.round(totalBuff * 100)
   detail.eraSkillObjs = eraSkillObjs
+  // 数量公式（中排上阵人数类）按持有者侧计数：给每条效果打上来源单位集合
+  effects.forEach((e) => { e._srcUnits = units })
   return { units, heroUnits, petUnit, effects, detail, eraCnt }
 }
 
@@ -1235,6 +1275,11 @@ function sidePackets(col, foeCol, ownMap, foeMap) {
         p: e.prob === undefined ? 1 : e.prob,
       }))
       if (hits.length) pkts.push({ from: from, slot: slot, kind: 'pin', phase: phase || 'reset', hits: hits, tag: e.raw || '' })
+      return
+    }
+    // 3.5) 单挑触发概率（穷奇·背水一战）：静态无数值增量；推演在单挑阶段按净加成调概率
+    if (e.type === 'soloBoost') {
+      if (toOwn) pkts.push({ from: from, slot: slot, kind: 'soloBoost', v: e.v, p: e.prob === undefined ? 1 : e.prob, phase: 'passive', tag: e.raw || '', srcKind: srcKind })
       return
     }
     // 3) 元修正类（增益放大/免疫/减免/军师技增减）没有数值增量，已体现在别的效果的增量里

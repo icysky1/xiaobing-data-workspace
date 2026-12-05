@@ -140,8 +140,14 @@ function prepare(side) {
   const eras = [] // 阵容技能：先手方全放 → 后手方全放（按号位升序）
   const passives = [] // 阵营效果 + 羁绊
   const schemes = [] // 军师技（只有胜方有一条）
+  const soloBoosts = [] // 单挑触发概率加成（穷奇·背水一战）
   ;(side.skills || []).forEach((sk) => {
     const from = sk.from
+    // 单挑触发概率类（穷奇·背水一战）不进释放阶段，单挑阶段按持有者是否被沉默取值
+    if (sk.kind === 'soloBoost') {
+      soloBoosts.push(sk)
+      return
+    }
     const phase = phaseOf(sk, from === undefined || from === null ? -1 : from)
     const item = { sk: sk, slot: sk.slot || 0 }
     if (phase === 'passive') passives.push(item)
@@ -163,6 +169,7 @@ function prepare(side) {
     schemes,
     power: side.power || 0, // 基础战力（先手/秒杀判定），缺省用场上底子合计
     finalMult: side.finalMult,
+    soloBoosts: soloBoosts,
   }
 }
 
@@ -479,9 +486,20 @@ function runOnce(oursSide, enemySide, opt) {
   for (let i = 0; i < pA.schemes.length; i++) fire(pA.schemes[i].sk, A, B, tally, { own: CUR_REF, foe: CUR_REF })
   for (let i = 0; i < pB.schemes.length; i++) fire(pB.schemes[i].sk, B, A, tally, { own: CUR_REF, foe: CUR_REF })
 
-  // 6) 单挑：50% 概率，双方前排武力最高者对决，败者武力 -50%（同武力攻方胜）
+  // 6) 单挑：基础概率 50%（穷奇·背水一战类按持有者侧净加成调整，持有者被沉默则失效），
+  //    双方前排武力最高者对决，败者武力 -50%（同武力攻方胜）
+  const soloAddOf = (p, st) => {
+    let a = 0
+    ;(p.soloBoosts || []).forEach((sk) => {
+      const h = sk.from >= 0 && sk.from < st.units.length ? st.units[sk.from] : null
+      if (h && h.silenced) return
+      a += (sk.v || 0) * (sk.p === undefined ? 1 : sk.p)
+    })
+    return a
+  }
+  const soloProb = Math.max(0, Math.min(1, 0.5 + soloAddOf(pA, A) - soloAddOf(pB, B)))
   let solo = null
-  if (o.solo !== false && rnd() < 0.5) {
+  if (o.solo !== false && rnd() < soloProb) {
     const pa = topFront(A)
     const pb = topFront(B)
     if (pa && pb) {
