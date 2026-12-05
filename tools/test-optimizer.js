@@ -54,8 +54,12 @@ function show(slots, label) {
   })
   const r = L.calcAll({ ours: { slots: slots }, enemy: { slots: enemy } })
   const om = (r.ours.total.min + r.ours.total.max) / 2
-  const em = (r.enemy.total.min + r.enemy.total.max) / 2
+  const em = (r.enemy.total.max + r.enemy.total.min) / 2
   console.log('  我方', Math.round(om), '敌方', Math.round(em), '净差', Math.round(om - em))
+  // 协同构成：确认阵容不只是单体数值堆叠，羁绊/阵营加成同样被采到
+  const d = r.ours.detail || {}
+  ;(d.eraBuffs || []).forEach((e) => console.log('  阵营：', e))
+  console.log('  激活羁绊', (d.fetters || []).length, '条：', (d.fetters || []).slice(0, 8).map((f) => f.name).join('、'))
 }
 const enemy = fill({ front: ['九天玄女', '后羿', '黄金甲·雨师妾', '刘邦', null, '夏启'], mid: ['女艾', '黄金甲·精卫', '伏羲', '李白', '张良', '大禹'], back: [null, '女娲', '黄金甲·嫦娥', '洛嫔', '飞仙·涂山女', '飞仙·赵飞燕'] }, '九尾狐', 3)
 

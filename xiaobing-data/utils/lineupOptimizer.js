@@ -2,9 +2,12 @@
 // 设计要点：
 //  1) 依赖注入 calcAll/makeSlots/heroCard/petCard/heroesMap，避免与页面文件循环依赖；
 //  2) 计算按 step(budgetMs) 分片执行，调用方用 setTimeout 驱动，避免卡住小程序 UI；
-//  3) 算法：多种子骨架（数值/削弱/阵营）→ 逐格局部精修。
+//  3) 算法：多种子骨架（数值/削弱/阵营/羁绊）→ 逐格局部精修。
 //     骨架补位顺序为 后排 → 前排 → 中排：后排先挑高智力（决定军师技归属），再挑前排武力，
 //     否则高智英雄会被中排先抢走，导致军师技打不过对面。
+// 协同口径：评估（全量模拟）已计入羁绊/阵营加成，短名单排序与羁绊骨架负责把
+// 「协同强但面板数值平平」的英雄带进候选，避免搜索一味堆单体战力总和。
+const teamBuffData = require('../data/teamBuff.js')
 // 号位规则沿用客户端：前排[1,4,7,10,13,16] 中排[2,5,8,11,14,17] 后排[3,6,9,12,15,18]
 const EVO_RE = /^(飞仙|戏魂|黄金甲)·/
 const ROWS = { back: [0, 1, 2, 3, 4, 5], mid: [6, 7, 8, 9, 10, 11], front: [12, 13, 14, 15, 16, 17] }
@@ -93,12 +96,75 @@ function createJob(opts) {
     const prev = bestByName[bn]
     if (!prev || h.quality > prev.quality) bestByName[bn] = h
   })
+  // ---------- 协同价值（羁绊 + 阵营）----------
+  // 单体数值只是下限：羁绊搭档同池、阵营凑档的乘数加成同样左右净胜差。
+  // 这里估算每个候选「入队后可激活的羁绊 pct + 阵营档位 pct」，反哺到短名单排序，
+  // 并新增羁绊骨架种子；最终好坏仍由全量模拟裁决。
+  const poolBases = Object.keys(bestByName)
+  const poolQ5 = poolBases.filter((bn) => bestByName[bn].quality === 5)
+  // 激活判定与页面口径一致：共鸣 cf=1 直接激活；指定搭档全在池内；或池内 5 品基础名数量达标
+  function bondPctOf(h, bases) {
+    let sum = 0
+    const isIn = (p) => bases.indexOf(p) >= 0
+    ;(h.fetters || []).forEach((ft) => {
+      let ok = false
+      if (h.cf) ok = true
+      else if (ft.heroes && ft.heroes.length) ok = ft.heroes.every(isIn)
+      else if (ft.number) {
+        let cnt = 0
+        poolQ5.forEach((b) => { if (b !== baseName(h.name) && isIn(b)) cnt++ })
+        ok = cnt >= ft.number
+      }
+      if (!ok) return
+      const m = String(ft.effect || '').match(/\d+(?:\.\d+)?%/g)
+      if (m) m.forEach((s) => { sum += parseFloat(s) })
+    })
+    return sum
+  }
+  // 阵营档位（teamBuff 表）：同阵营 n 人（巅峰并入最大阵营）→ 全体武智 +pct
+  const BUFF = {}
+  teamBuffData.forEach((t) => { BUFF[t.n] = t.pct / 10 })
+  const eraCntPool = {}
+  let peakPool = 0
+  poolBases.forEach((bn) => {
+    const e = bestByName[bn].era
+    if (!e) return
+    if (e === '巅峰') { peakPool++; return }
+    eraCntPool[e] = (eraCntPool[e] || 0) + 1
+  })
+  function eraBuffPct(c) {
+    if (c < 3) return 0
+    return BUFF[Math.min(c, 10)] || 0
+  }
+  function eraPctFor(era) {
+    if (!era || era === '神话') return 0
+    let c = eraCntPool[era] || 0
+    if (era === '巅峰') {
+      let best = 0
+      Object.keys(eraCntPool).forEach((e) => { if (eraCntPool[e] > best) best = eraCntPool[e] })
+      return eraBuffPct(best + peakPool)
+    }
+    if (peakPool) {
+      let best = 0
+      Object.keys(eraCntPool).forEach((e) => { if (eraCntPool[e] > best) best = eraCntPool[e] })
+      if (c === best) c += peakPool
+    }
+    return eraBuffPct(c)
+  }
   const scored = Object.keys(bestByName).map((bn) => {
     const h = bestByName[bn]
     const f = avg(h.force)
     const i = avg(h.iq)
     const desc = (h.skill && h.skill.desc) || ''
-    return { h: h, f: f, i: i, front: f * 1.5, mid: f + i, back: i, util: /(敌方|敌军)/.test(desc) ? 1 : 0 }
+    // 协同乘数：可激活羁绊 pct + 阵营档位 pct（池内搭档视为可凑齐，搭档自身也会被同样放大）
+    const syn = (bondPctOf(h, poolBases) + eraPctFor(h.era)) / 100
+    return {
+      h: h, f: f, i: i, syn: syn,
+      front: f * (1 + syn) * 1.5,
+      mid: (f + i) * (1 + syn),
+      back: i * (1 + syn),
+      util: /(敌方|敌军)/.test(desc) ? 1 : 0,
+    }
   })
   const sortBy = (key) => scored.slice().sort((a, b) => b[key] - a[key]).map((x) => x.h)
   const byFront = sortBy('front')
@@ -240,12 +306,99 @@ function createJob(opts) {
     front: uniq(utilList.concat(byFront)),
     mid: uniq(utilList.concat(byMid)),
   }
+
+  // 整套阵容的协同 pct 合计（羁绊逐持有者累加 + 阵营档位），用于羁绊骨架的贪心增量
+  function setEraPct(bases) {
+    const cnt = {}
+    let peak = 0
+    bases.forEach((bn) => {
+      const h = bestByName[bn]
+      if (!h || !h.era) return
+      if (h.era === '巅峰') { peak++; return }
+      cnt[h.era] = (cnt[h.era] || 0) + 1
+    })
+    let best = 0
+    Object.keys(cnt).forEach((e) => { if (cnt[e] > best) best = cnt[e] })
+    let sum = 0
+    Object.keys(cnt).forEach((e) => {
+      let c = cnt[e]
+      if (peak && c === best) c += peak
+      sum += eraBuffPct(c)
+    })
+    return sum
+  }
+  function setSynPct(bases) {
+    let sum = setEraPct(bases)
+    bases.forEach((bn) => {
+      const h = bestByName[bn]
+      if (h) sum += bondPctOf(h, bases)
+    })
+    return sum
+  }
+  // 羁绊骨架：贪心凑「新增羁绊 + 新增阵营档位」价值最高的组合，数值仅作平手裁决
+  // ——与 eraSkeleton（阵营凑档）互补，保证纯数值排序漏掉的搭档组合有出场机会
+  function bondSkeleton() {
+    const st = new Array(18).fill(null)
+    if (pet) st[PET_SLOT] = pet
+    const free = { front: ROWS.front.slice(), mid: ROWS.mid.filter((i) => i !== PET_SLOT), back: ROWS.back.slice() }
+    const cap = { back: QUOTA.back, front: QUOTA.front, mid: QUOTA.mid }
+    const used = {}
+    let n = 0
+    const put = (h, row) => {
+      if (!cap[row] || !free[row].length) return false
+      st[free[row].shift()] = h
+      cap[row]--
+      used[baseName(h.name)] = 1
+      n++
+      return true
+    }
+    const scoreOf = (h, row) => (row === 'front' ? avg(h.force) * 1.5 : row === 'mid' ? avg(h.force) + avg(h.iq) : avg(h.iq))
+    const chosen = []
+    while (chosen.length < 10) {
+      const bases = chosen.map((h) => baseName(h.name))
+      const baseSyn = setSynPct(bases)
+      let bestX = null
+      let bestVal = -Infinity
+      scored.forEach((x) => {
+        const bn = baseName(x.h.name)
+        if (used[bn]) return
+        const gainPct = setSynPct(bases.concat(bn)) - baseSyn
+        const v = gainPct * 1.5 + (x.f + x.i) * 0.15
+        if (v > bestVal) { bestVal = v; bestX = x }
+      })
+      if (!bestX) break
+      chosen.push(bestX.h)
+      used[baseName(bestX.h.name)] = 1
+    }
+    chosen.forEach((h) => {
+      const order = ['back', 'front', 'mid'].sort((a, b) => scoreOf(h, b) - scoreOf(h, a))
+      for (let k = 0; k < order.length; k++) if (put(h, order[k])) return
+    })
+    const listOf = { front: byFront, mid: byMid, back: byBack }
+    FILL_ORDER.forEach((it) => {
+      it[1].forEach((slot) => {
+        if (st[slot] || n >= MAX_HEROES) return
+        const list = listOf[it[0]]
+        for (let k = 0; k < list.length; k++) {
+          const h = list[k]
+          if (used[baseName(h.name)]) continue
+          used[baseName(h.name)] = 1
+          st[slot] = h
+          n++
+          break
+        }
+      })
+    })
+    return st
+  }
+
   const skeletons = [assemble({ back: byBack, front: byFront, mid: byMid }), assemble(utilLists)]
   const eras = {}
   scored.forEach((x) => {
     if (x.h.era && x.h.era !== '神话') eras[x.h.era] = 1
   })
   Object.keys(eras).forEach((era) => skeletons.push(eraSkeleton(era)))
+  skeletons.push(bondSkeleton())
 
   // ---------- 状态 ----------
   let phase = 'greedy'
