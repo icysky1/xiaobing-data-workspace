@@ -127,6 +127,8 @@ function prepare(side) {
     baseImax: u.baseImax,
     inheritF: u.inheritF || 0,
     inheritI: u.inheritI || 0,
+    selfF: u.selfF || 0, // 神兽图鉴1级中值（自身基础底数，updatePets 用）
+    selfI: u.selfI || 0,
     dfm: 1,
     dim: 1,
     pfm: 1,
@@ -189,6 +191,8 @@ function cloneState(p) {
       baseImax: u.baseImax,
       inheritF: u.inheritF || 0,
       inheritI: u.inheritI || 0,
+      selfF: u.selfF || 0,
+      selfI: u.selfI || 0,
       df: 0,
       di: 0,
       pf: 0,
@@ -213,13 +217,20 @@ function cloneState(p) {
   return { label: p.label, units, bySlot: p.bySlot, byUnit: p.byUnit }
 }
 
-// 神兽继承底数锁定【进场态快照 f0/i0】：神兽自身无武力智力 = 同排英雄进场值 × 继承系数。
+// 神兽底数 = 自身基础 + 同排英雄【基础+羁绊（不含阵营层）】× 继承系数，整体再吃阵营乘算。
+// 12-07 客户端源码定案（unpacked/107/scripts.dec.bin caculateHeroInheritBattleNum）：
+//   神兽 = baseFightPower(自身基础) + Σ(同排英雄 caulatePetInheritBattleNum=基础+羁绊+强化)×petInherit‰
+//          → 再过 eraAddition(阵营) 等统一乘算层
+//   用户极限实验实锤：中排英雄全拿下+神器全卸下，鸣蛇(93级含成长)仍有武/智≈7000 → 神兽有自身基础。
+//   众生平等口径实测（6场回放真值反推，diag-pet-self-base.js）：鸣蛇910804 自身基础≈559(武)/563(智)
+//   ≈ 图鉴1级中值32×17.5。神兽继承相同、技能档位随等级不同（比例85%不变）。
 // 12-05 实战定案（战斗2逐帧截图反推）：客户端所有英雄/神兽技能的百分比增量都作用于「进场底数」
 //   —— 涸泽之咒+41%→黄帝+148（148/0.41≈361=进场武）、律动+29%→+103（≈355）、掠影+60%→+212（≈353），
 //   全部落在进场态 350~370，而非被技能滚雪球放大后的当前值。
 // 若继承当前值(curForce，含累积 addF)，神兽会随每轮增益反复放大 → 中排虚高到 22700+（实战仅 15550）。
 // 故每次技能结算后按同排英雄的进场快照 f0/i0 重设神兽底数；f0 尚未记录的被动阶段退化用当前值
 // （此时 addF=0，当前值即进场裸值）。覆盖式，神兽自身的 df/pfm 等仍作用在其上。
+const PET_SELF_MULT = 17.5 // 神兽自身基础放大系数：众生平等口径 = 图鉴1级中值 × 17.5（鸣蛇实测 ≈560）
 function updatePets(state) {
   if (!state || !state.units) return
   for (let i = 0; i < state.units.length; i++) {
@@ -229,12 +240,13 @@ function updatePets(state) {
     for (let j = 0; j < state.units.length; j++) {
       const h = state.units[j]
       if (h.row !== pet.row || h.kind === 'pet') continue
+      // 继承基数不含阵营层（客户端继承基数=基础+羁绊）：f0 含 pfm，除回去；
       // 被动阶段 f0/i0 尚未记录（=0），退化用当前值；之后一律锁定进场快照
-      sF += h.f0 || curForce(h)
-      sI += h.i0 || curIntel(h)
+      sF += (h.f0 || curForce(h)) / (h.pfm || 1)
+      sI += (h.i0 || curIntel(h)) / (h.pim || 1)
     }
-    pet.baseFmin = pet.baseFmax = (sF * pet.inheritF) / 100
-    pet.baseImin = pet.baseImax = (sI * pet.inheritI) / 100
+    pet.baseFmin = pet.baseFmax = (pet.selfF || 0) * PET_SELF_MULT + (sF * pet.inheritF) / 100
+    pet.baseImin = pet.baseImax = (pet.selfI || 0) * PET_SELF_MULT + (sI * pet.inheritI) / 100
   }
 }
 

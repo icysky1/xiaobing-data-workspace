@@ -49,8 +49,8 @@ for (const t of truth) {
     if (!petNo) continue
     const petRow = ROW_OF(+petNo)
     const petIdx = noToIdx[+petNo]
-    const petU = res.units[petIdx]
-    if (!petU || petU.kind !== 'pet') { console.log('!! 找不到神兽unit', t.frame, sideKey, petIdx); continue }
+    // units 是跳过空位的紧凑数组，按 slotIdx 定位
+    const petU = res.units.find(u => u.kind === 'pet' && u.slotIdx === petIdx)
     const petPfm = petU.pfm === undefined ? 1 : petU.pfm
     const petPim = petU.pim === undefined ? 1 : petU.pim
     // 同排英雄的羁绊后、阵营前值：base 中值 × (1+pf)

@@ -694,7 +694,8 @@ function collectSide(slots, petLv, rankPct, rankInBase) {
     const iMin = (u.iqMin !== undefined ? u.iqMin : u.iq) * (u.kind === 'pet' ? 1 : rm)
     const iMax = (u.iqMax !== undefined ? u.iqMax : u.iq) * (u.kind === 'pet' ? 1 : rm)
     if (u.kind === 'pet') {
-      units.push({ kind: 'pet', id: u.id, name: u.name, row: s.col, slotIdx: s.idx, baseFmin: fMin, baseFmax: fMax, baseImin: iMin, baseImax: iMax, gender: 0, era: '', pf: 0, pi: 0, df: 0, di: 0, inheritF: u.inheritF || 0, inheritI: u.inheritI || 0 })
+      // selfF/selfI = 图鉴1级中值（原始自身基础底数，神兽进场 = 自身基础×17.5 + 同排英雄(基础+羁绊)×继承‰）
+      units.push({ kind: 'pet', id: u.id, name: u.name, row: s.col, slotIdx: s.idx, baseFmin: fMin, baseFmax: fMax, baseImin: iMin, baseImax: iMax, selfF: (fMin + fMax) / 2, selfI: (iMin + iMax) / 2, gender: 0, era: '', pf: 0, pi: 0, df: 0, di: 0, inheritF: u.inheritF || 0, inheritI: u.inheritI || 0 })
     } else {
       const h = heroesMap[u.id]
       units.push({ kind: 'hero', id: u.id, name: u.name, row: s.col, slotIdx: s.idx, baseFmin: fMin, baseFmax: fMax, baseImin: iMin, baseImax: iMax, gender: h ? h.gender : 0, era: h ? h.era : '', pf: 0, pi: 0, df: 0, di: 0 })
@@ -997,23 +998,27 @@ function computeSide(collect, oppEffects, opt) {
     u.effImin = Math.max(0, Math.min(cI1, cI2))
     u.effImax = Math.max(0, Math.max(cI1, cI2))
   })
-  // 神兽继承：神兽基础 = 同排英雄终局武力/智力之和 × 系数（inherit/100），覆盖自身底数
+  // 神兽底数（12-07 客户端源码+真值定案）：自身基础(图鉴1级中值×17.5) + 同排英雄【基础+羁绊，不含阵营层】× 系数(inherit/100)，
+  // 覆盖自身底数；阵营乘算由下方 effF 重算段统一作用（与客户端 caculateHeroInheritBattleNum 一致）
   if (petUnit && (petUnit.inheritF || petUnit.inheritI)) {
     const sumRow = (attr, skip) => {
       let sMin = 0, sMax = 0
       units.forEach((u) => {
         if (u === skip || u.row !== skip.row) return
-        sMin += u['eff' + attr + 'min']
-        sMax += u['eff' + attr + 'max']
+        const dfU = u['d' + attr.toLowerCase()] || 0
+        const pU = u['p' + attr.toLowerCase()] || 0
+        sMin += (u['base' + attr + 'min'] + dfU) * (1 + pU)
+        sMax += (u['base' + attr + 'max'] + dfU) * (1 + pU)
       })
       return { min: sMin, max: sMax }
     }
     const fh = sumRow('F', petUnit)
     const ih = sumRow('I', petUnit)
-    petUnit.baseFmin = (fh.min * (petUnit.inheritF || 0)) / 100
-    petUnit.baseFmax = (fh.max * (petUnit.inheritF || 0)) / 100
-    petUnit.baseImin = (ih.min * (petUnit.inheritI || 0)) / 100
-    petUnit.baseImax = (ih.max * (petUnit.inheritI || 0)) / 100
+    const SELF_MULT = 17.5 // 与 battleSim PET_SELF_MULT 一致：图鉴1级中值 × 17.5 ≈ 鸣蛇实测自身基础560
+    petUnit.baseFmin = (petUnit.selfF || 0) * SELF_MULT + (fh.min * (petUnit.inheritF || 0)) / 100
+    petUnit.baseFmax = (petUnit.selfF || 0) * SELF_MULT + (fh.max * (petUnit.inheritF || 0)) / 100
+    petUnit.baseImin = (petUnit.selfI || 0) * SELF_MULT + (ih.min * (petUnit.inheritI || 0)) / 100
+    petUnit.baseImax = (petUnit.selfI || 0) * SELF_MULT + (ih.max * (petUnit.inheritI || 0)) / 100
     // 用新底数重算神兽的生效区间（它也吃阵营/技能的增减益，比值部分与新底数相乘）
     const kfP = (1 + petUnit.pf) * (petUnit.pfm === undefined ? 1 : petUnit.pfm)
     const kiP = (1 + petUnit.pi) * (petUnit.pim === undefined ? 1 : petUnit.pim)
@@ -1344,6 +1349,8 @@ function makeBattleSide(label, res, petBase, finalMult) {
       baseFmax: u.kind === 'pet' && petBase ? petBase.baseFmax : u.baseFmax,
       baseImin: u.kind === 'pet' && petBase ? petBase.baseImin : u.baseImin,
       baseImax: u.kind === 'pet' && petBase ? petBase.baseImax : u.baseImax,
+      selfF: u.selfF || 0, // 神兽图鉴1级中值（battleSim updatePets 重算底数用）
+      selfI: u.selfI || 0,
       inheritF: u.inheritF || 0,
       inheritI: u.inheritI || 0,
     })),
