@@ -29,3 +29,4 @@ generated-images/
 # 一次性参考文档与临时文件
 *.docx
 tmp_pet_sample.json
+tools/captures/
