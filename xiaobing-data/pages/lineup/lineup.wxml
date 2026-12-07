@@ -229,7 +229,6 @@
   </view>
   <view class="bs-sims">
     <text class="bs-sims-lab">官阶加成</text>
-    <view class="bs-sub" style="margin:0 0 10rpx;">势力职位给全体武智加成（客户端 kindomJob：三品+6%、二品+7%…皇帝+12%），我方/敌方分开选。</view>
     <view class="rank-row">
       <text class="dim">我方</text>
       <picker mode="selector" range="{{rankOptions}}" range-key="label" value="{{rankOurs}}" data-side="ours" bindchange="onRankChange">
