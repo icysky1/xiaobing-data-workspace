@@ -228,7 +228,7 @@
     />
   </view>
   <view class="bs-sims">
-    <text class="bs-sims-lab">官阶加成</text>
+    <text class="bs-sims-lab" style="flex-basis:100%;">官阶加成</text>
     <view class="rank-row">
       <text class="dim">我方</text>
       <picker mode="selector" range="{{rankOptions}}" range-key="label" value="{{rankOurs}}" data-side="ours" bindchange="onRankChange">
