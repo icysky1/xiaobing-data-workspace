@@ -29,4 +29,10 @@ generated-images/
 # 一次性参考文档与临时文件
 *.docx
 tmp_pet_sample.json
-tools/captures/
+# 抓包产物默认忽略；回放真值是校准基准（重新生成需要用户在游戏里重新回放6场），强制入库
+tools/captures/*
+!tools/captures/
+!tools/captures/replay_truth.json
+!tools/captures/replay_battles.json
+!tools/captures/stage_compare.json
+!tools/captures/WS_frames.jsonl
