@@ -99,6 +99,17 @@ function createJob(opts) {
   }
   const maxEvals = opts.maxEvals || 1100
   const maxPasses = opts.maxPasses || 3
+  // 羁绊/阵营偏好（2026-12-08 用户定案）：生成时优先考虑羁绊、阵营加成，降低对高单体进化英雄的依赖。
+  // 纯动态分裁决下「面板硬但零羁绊」的进化英雄堆总是赢——实战里用户未必养得起这些高级形态；
+  // 羁绊/阵营阵容用基础英雄也能发挥。两处注入：
+  //   ① 候选排序加 syn 加分 → 羁绊/阵营英雄能进短名单（退火 80% 换人都从短名单抽）；
+  //   ② evaluate 加偏好项 → 同等战力下偏向羁绊多的组合（tie-break 量级，不淹没碾压差）。
+  // 最终胜负仍由动态模拟裁决 + 生成后 400 场验证兜底；fetterBias=0 可关掉回到纯战力口径。
+  const fetterBias = opts.fetterBias === undefined ? 1 : opts.fetterBias
+  // 量级实验（tools/test-fetter-bias.js）：unit=8 时雷兽胜率 32.8%→6.3%（bias 反噬战力），
+  // 降到 2：syn 差 200 点 ≈ 400 分 tie-break，只影响势均力敌的候选，不淹没碾压差
+  const SYN_EVAL_UNIT = 2
+  const SYN_SORT = 2000   // 排序键：syn=1.0 ≈ +2000 面板点，够把「数值平庸但凑羁绊」的英雄拉进短名单
 
   const enemyModel = { slots: enemySlots }
   const cardCache = {}
@@ -214,10 +225,11 @@ function createJob(opts) {
       let best = 0
       Object.keys(eraCntPool).forEach((e) => { if (eraCntPool[e] > best) best = eraCntPool[e] })
       const mc = best + peakPool
-      return eraBuffPct(mc) + eraSkillPts(eraCntPool && Object.keys(eraCntPool).length ? Object.keys(eraCntPool).find((e) => eraCntPool[e] === best) || era : era, mc)
+      return eraBuffPct(mc) + eraSkillPts(eraCntPool && Object.keys(eraCntPool).length ? Object.keys(eraCntPool).find((e) => eraCntPool[e] === best) || era : era, mc) / 100
     }
     const mc = merged(c)
-    return eraBuffPct(mc) + eraSkillPts(era, mc)
+    // 阵营 buff 是全队百分比（0.04~0.18 小数），时代技 pts 是百分数点（如 8=8%）：统一成小数
+    return eraBuffPct(mc) + eraSkillPts(era, mc) / 100
   }
   // 英雄技能减益价值：敌方百分比削弱/钉底（必定取最小值）→ 折算等效战力点数。
   // 只做排序引导（目标就是拉大攻守净差，裁判仍是全量模拟）
@@ -261,9 +273,11 @@ function createJob(opts) {
       ps: /技能无效|下一位置|同位置|同号位|号位|必定出战/.test(desc),
       // 减益价值不直接进排序键（会挤占数值型候选、消耗预算），
       // 通过 util 入围 + 重点排平手裁决 + 退火全库采样生效
-      front: f * (1 + syn) * 1.5,
-      mid: (f + i) * (1 + syn),
-      back: i * (1 + syn),
+      // syn 加分（fetterBias 偏好①）：乘算项 f*(1+syn) 不够拉动弱数值的羁绊核心，
+      // 叠加固定加分让「凑羁绊/凑阵营档」的英雄与纯数值英雄在短名单里有一战之力
+      front: f * (1 + syn) * 1.5 + syn * SYN_SORT,
+      mid: (f + i) * (1 + syn) + syn * SYN_SORT,
+      back: i * (1 + syn) + syn * SYN_SORT,
       util: /(敌方|敌军)/.test(desc) ? 2 : 0,
     }
   })
@@ -323,25 +337,50 @@ function createJob(opts) {
   // （静态净差 +1974 却动态胜率 0%）。动态评估让搜索直接发现「弃前排堆中排」的克制策略。
   // 回调签名 dynEval(oursSlots, enemySlots) -> { score, ours, enemy }，由调用方按 sims 场次实现。
   const dynEval = opts.dynEval || null
+  // 当前阵容的羁绊+阵营 pct 合计（setSynPct：逐持有者羁绊 + 阵营档位/时代技）。
+  // function 声明提升可用；只对英雄算，神兽不参与羁绊
+  function synOfState(st) {
+    const bases = []
+    st.forEach((u) => { if (u && !isPet(u)) bases.push(baseName(u.name)) })
+    return setSynPct(bases)
+  }
+  // 有激活羁绊的英雄数（诊断/实验用：看生成结果是不是羁绊阵容）
+  function bondCountOfState(st) {
+    const bases = []
+    st.forEach((u) => { if (u && !isPet(u)) bases.push(baseName(u.name)) })
+    let n = 0
+    bases.forEach((bn) => { const h = bestByName[bn]; if (h && bondPctOf(h, bases) > 0) n++ })
+    return n
+  }
   function evaluate(state) {
     stats.evals++
     if (stats.evals > maxEvals + budgetBonus) truncated = true
+    let out
     if (dynEval) {
       const slots = toSlots(state)
       // 固定种子：同一阵容每次评估结果一致，避免采样噪声让搜索横跳
       const savedRandom = Math.random
       Math.random = mulberry32(hashSlots(slots))
       try {
-        return dynEval(slots, enemyModel)
+        out = dynEval(slots, enemyModel)
       } finally {
         Math.random = savedRandom
       }
+    } else {
+      const r = calcAll({ ours: { slots: toSlots(state) }, enemy: enemyModel })
+      const om = (r.ours.total.min + r.ours.total.max) / 2
+      const em = (r.enemy.total.min + r.enemy.total.max) / 2
+      // 胜负口径与 battleSim 终局一致：三排最终战力之和直接比较 → 评估目标 = 三排和净差
+      out = { score: om - em, ours: om, enemy: em }
     }
-    const r = calcAll({ ours: { slots: toSlots(state) }, enemy: enemyModel })
-    const om = (r.ours.total.min + r.ours.total.max) / 2
-    const em = (r.enemy.total.min + r.enemy.total.max) / 2
-    // 胜负口径与 battleSim 终局一致：三排最终战力之和直接比较 → 评估目标 = 三排和净差
-    return { score: om - em, ours: om, enemy: em }
+    // 羁绊/阵营偏好（fetterBias 偏好②）：同等战力下偏向羁绊/阵营齐的组合。
+    // 动态模拟里羁绊战力已真实计入，此项是搜索偏好不是战力真值——
+    // 量级控制在 tie-break（几百到一千出头），不会为了凑羁绊牺牲碾压级战力差
+    if (fetterBias) {
+      const syn = synOfState(state)
+      if (syn > 0) out.score += fetterBias * syn * SYN_EVAL_UNIT
+    }
+    return out
   }
 
   // ---------- 骨架构造：后排(智) → 重点排 → 其余 ----------
@@ -429,7 +468,9 @@ function createJob(opts) {
     mid: uniq(utilList.concat(byMid)),
   }
 
-  // 整套阵容的协同 pct 合计（羁绊逐持有者累加 + 阵营档位），用于羁绊骨架的贪心增量
+  // 整套阵容的协同合计（百分点口径，2026-12-08 修正）：逐持有者羁绊 + 阵营档位buff（4%~18%全队）
+  // + 阵营时代技价值。此前阵营 buff 用小数（0.04~0.18）混入百分数点求和，被低估百倍，
+  // 导致排序/骨架竞赛几乎无视阵营堆——这正是「生成结果阵营散布、只堆数值」的根因之一
   function setEraPct(bases) {
     const cnt = {}
     let peak = 0
@@ -445,7 +486,8 @@ function createJob(opts) {
     Object.keys(cnt).forEach((e) => {
       let c = cnt[e]
       if (peak && c === best) c += peak
-      sum += eraBuffPct(c)
+      // eraBuffPct 是小数（0.04=4%），×100 统一成百分点；时代技 pts 本身就是百分点
+      sum += eraBuffPct(c) * 100 + eraSkillPts(e, c)
     })
     return sum
   }
@@ -989,6 +1031,9 @@ function createJob(opts) {
     candidateCards: Object.keys(bestByName).map((bn) => bestByName[bn].name),
     focusRow: focusRow,
     enemyRows: enemyRows,
+    // 诊断/实验：查某个 state 的羁绊+阵营 pct 与激活羁绊英雄数
+    synOfState: synOfState,
+    bondCountOfState: bondCountOfState,
     isTruncated: function () { return truncated },
   }
 }

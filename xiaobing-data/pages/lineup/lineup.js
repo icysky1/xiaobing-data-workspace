@@ -1920,86 +1920,55 @@ Page({
     // 起始神兽 = 用户选定的那只（候选池已锁定为单只，优化器只为其挑格位）
     const pet = pets[0]
     const scope = 'Lv' + this.data.petLvOurs
-    let job
-    // dynEval 必须声明在 try 外：tick/verifyTick 闭包在 try 外引用它（块级 const 捕获不到）
-    let dynEval = null
-    try {
-      // 动态评估：用真实战斗模拟的三排和净差评判候选，口径与「这一仗谁赢」一致。
-      // 静态 calcAll 不算单挑腰斩，面对偏科强阵（敌方前排超高）时会误判，
-      // 导致生成「静态好看但实战打不赢」的阵容。固定种子由优化器注入，保证同一阵容结果可复现。
-      const dynLV = this.data.petLvOurs
-      const dynLVE = this.data.petLvEnemy
-      const dynRank = this.data.rankOurs
-      const dynRankE = this.data.rankEnemy
-      dynEval = (oursSlots, enemySlotsForEval) => {
-        const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
-        const sides = buildBattleSides(oursSlots, foeSlots, dynLV, dynLVE, dynRank, dynRankE)
-        // 4 场足够定方向（田忌赛马是碾压性策略），固定种子保证可复现；
-        // 真机上 16 场会被放大到 10s+ 卡住 UI，降到 4 场后约 4-5s。最终胜率另用 800 场验证。
-        const job = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: {} })
-        let rr
-        do { rr = job.step(100) } while (!rr.done)
-        const st = rr.stats
-        return {
-          // 主目标：三排和净差（连续值、无胜率的离散噪声）；叠加胜率做同分裁决
-          score: (st.ours.total - st.enemy.total) + (st.winRate - 0.5) * 200,
-          ours: st.ours.total,
-          enemy: st.enemy.total,
-        }
-      }
-      job = lineupOptimizer.createJob({
-        // 我方候选按我方神兽等级、敌方按敌方神兽等级
-        calcAll: (model) => calcAll(model, this.data.petLvOurs, this.data.petLvEnemy, this.data.rankOurs, this.data.rankEnemy),
-        makeSlots: makeSlots,
-        heroCard: heroCard,
-        petCard: petCard,
-        heroesMap: heroesMap,
-        enemySlots: enemySlots,
-        pet: pet,
-        pets: pets,
-        bannedNames: bannedNames,
-        dynEval: dynEval,
-        // 2026-12-06 用户定案：镜像允许，不要一味镜像，但更不要一刀切排除敌方英雄。
-        // 自动排除敌方在阵英雄会把「用敌方同款英雄拼出更强组合」的正解也禁掉
-        // （实测 Z37 敌方：排除后仅 53% 临界、净差+28；放开后 70% 净差+829），
-        // 导致「明明有能赢的阵容却搜不出来」。放开后由动态评估择优：镜像能赢就用、
-        // 差异化更强就用差异化——实测同号位仅 9/16，并非一味照抄。
-        // 用户手动「屏蔽英雄」（bannedNames）仍然生效。
-        excludeEnemyHeroes: false,
-        // 锁定单兽后搜索空间已缩小：600 次评估足够收敛（强兽稳定100%），
-        // 比 1200 次省一半时间，避免进度长时间停在「对位精修 N/32」。
-        maxEvals: 600,
-        maxPasses: 2,
-      })
-    } catch (e) {
-      return wx.showToast({ title: '生成失败：' + e.message, icon: 'none' })
-    }
-    // 屏蔽后剩余候选不足 16 名英雄 → 已无解
-    if (job.candidateCount < 16) {
-      this.setData({
-        genTip: '❌ 屏蔽 ' + bannedNames.length + ' 名英雄后剩余候选不足 16 名——未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。',
-        genRunning: false,
-        genProgress: '',
-        genFailed: true,
-      })
-      return wx.showToast({ title: '未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。', icon: 'none' })
-    }
-    this.setData({ genRunning: true, genTip: '', genProgress: '正在分析敌方阵容…', genFailed: false })
-    const t0 = Date.now()
+    const dynLV = this.data.petLvOurs
+    const dynLVE = this.data.petLvEnemy
+    const dynRank = this.data.rankOurs
+    const dynRankE = this.data.rankEnemy
+    // 两级生成（2026-12-08 用户定案：优先羁绊/阵营加成，降低对英雄的要求）：
+    //   第 1 级 low  = 基础卡池（排除飞仙/戏魂/黄金甲进化卡）。池内卡面水平接近时，
+    //                  动态评估自然选中羁绊/阵营堆的组合（实验：基础池自发凑出五代十国×10=18%全队），
+    //                  且搜出来的阵容用基础卡就能兑现——真正的「低门槛」。
+    //   第 2 级 full = 全形态池（原口径）。基础池 400 场验证打不赢才回退，绝不牺牲胜负。
+    // 胜负始终由实战模拟裁决，低门槛不是虚标，是「同等战力下优先可达成的组合」。
+    let tier = 'low'
+    let job = null
+    let t0 = 0
     let last = 0
+    const self = this
+    const tierLabel = () => (tier === 'low' ? '🧩 低门槛池' : '⬆ 顶级形态')
+    // dynEval 必须声明在外层：tick/verifyTick/startTier 闭包都引用它
+    // 动态评估：用真实战斗模拟的三排和净差评判候选，口径与「这一仗谁赢」一致。
+    // 静态 calcAll 不算单挑腰斩，面对偏科强阵（敌方前排超高）时会误判，
+    // 导致生成「静态好看但实战打不赢」的阵容。固定种子由优化器注入，保证同一阵容结果可复现。
+    const dynEval = (oursSlots, enemySlotsForEval) => {
+      const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
+      const sides = buildBattleSides(oursSlots, foeSlots, dynLV, dynLVE, dynRank, dynRankE)
+      // 4 场足够定方向（田忌赛马是碾压性策略），固定种子保证可复现；
+      // 真机上 16 场会被放大到 10s+ 卡住 UI，降到 4 场后约 4-5s。最终胜率另用 400 场验证。
+      const jb = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: {} })
+      let rr
+      do { rr = jb.step(100) } while (!rr.done)
+      const st = rr.stats
+      return {
+        // 主目标：三排和净差（连续值、无胜率的离散噪声）；叠加胜率做同分裁决
+        score: (st.ours.total - st.enemy.total) + (st.winRate - 0.5) * 200,
+        ours: st.ours.total,
+        enemy: st.enemy.total,
+      }
+    }
     const tick = () => {
       let r
       try {
         r = job.step(40)
       } catch (e) {
-        return this.setData({ genRunning: false, genProgress: '', genFailed: true, genTip: '❌ 生成失败：' + e.message })
+        return self.setData({ genRunning: false, genProgress: '', genFailed: true, genTip: '❌ 生成失败：' + e.message })
       }
       if (!r.done) {
         const now = Date.now()
         if (now - last > 300) {
           last = now
-          this.setData({
-            genProgress: '⏳ ' + job.stats.stage + ' · 已评估 ' + job.stats.evals + ' 套（' + Math.round((now - t0) / 1000) + 's）',
+          self.setData({
+            genProgress: '⏳ ' + tierLabel() + ' · ' + job.stats.stage + ' · 已评估 ' + job.stats.evals + ' 套（' + Math.round((now - t0) / 1000) + 's）',
           })
         }
         return setTimeout(tick, 0)
@@ -2008,39 +1977,92 @@ Page({
       // 关键：验证也必须分片（setTimeout），不能同步 do-while 跑满——同步跑会让 UI 冻结，
       // 表现为进度停在「神兽定位 1/1」不动（用户多次反馈的「卡住」真凶）。
       if (!dynEval) {
-        return this.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+        return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null, tier)
       }
       let vjob = null
       try {
-        const vs = buildBattleSides(job.toSlots(r.state), enemySlots, this.data.petLvOurs, this.data.petLvEnemy, this.data.rankOurs, this.data.rankEnemy)
+        const vs = buildBattleSides(job.toSlots(r.state), enemySlots, dynLV, dynLVE, dynRank, dynRankE)
         // 400 场足够给出提示胜率（±2.5%），比 800 场快一半
         vjob = battleSim.createJob({ ours: vs.ours, enemy: vs.enemy, sims: 400, opt: {} })
       } catch (e) {
-        return this.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+        return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null, tier)
       }
       const verifyTick = () => {
         let vr
         try {
           vr = vjob.step(40)
         } catch (e) {
-          return this.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+          return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null, tier)
         }
         if (!vr.done) {
           const now = Date.now()
           if (now - last > 300) {
             last = now
-            this.setData({ genProgress: '⏳ 实战验证胜率…（' + Math.round((now - t0) / 1000) + 's）' })
+            self.setData({ genProgress: '⏳ ' + tierLabel() + ' · 实战验证胜率…（' + Math.round((now - t0) / 1000) + 's）' })
           }
           return setTimeout(verifyTick, 0)
         }
         const verdict = { winRate: vr.stats.winRate, ours: vr.stats.ours.total, enemy: vr.stats.enemy.total }
-        this.applyGenerated(job, r, pet, Date.now() - t0, scope, verdict)
+        // 两级策略核心：低门槛阵容打不赢 → 回退全形态池重搜（进度条提示，不弹失败）
+        if (verdict.winRate < 0.5 && tier === 'low') {
+          self.setData({ genProgress: tierLabel() + ' 胜率仅 ' + Math.round(verdict.winRate * 100) + '%，回退顶级形态重搜…' })
+          return startTier('full')
+        }
+        self.applyGenerated(job, r, pet, Date.now() - t0, scope, verdict, tier)
       }
       setTimeout(verifyTick, 0)
     }
-    setTimeout(tick, 0)
+    const startTier = (t) => {
+      tier = t
+      try {
+        job = lineupOptimizer.createJob({
+          // 我方候选按我方神兽等级、敌方按敌方神兽等级
+          calcAll: (model) => calcAll(model, dynLV, dynLVE, dynRank, dynRankE),
+          makeSlots: makeSlots,
+          heroCard: heroCard,
+          petCard: petCard,
+          heroesMap: heroesMap,
+          enemySlots: enemySlots,
+          pet: pet,
+          pets: pets,
+          bannedNames: bannedNames,
+          dynEval: dynEval,
+          // 2026-12-06 用户定案：镜像允许，不要一味镜像，但更不要一刀切排除敌方英雄。
+          // 自动排除敌方在阵英雄会把「用敌方同款英雄拼出更强组合」的正解也禁掉
+          // （实测 Z37 敌方：排除后仅 53% 临界、净差+28；放开后 70% 净差+829），
+          // 导致「明明有能赢的阵容却搜不出来」。放开后由动态评估择优：镜像能赢就用、
+          // 差异化更强就用差异化——实测同号位仅 9/16，并非一味照抄。
+          // 用户手动「屏蔽英雄」（bannedNames）仍然生效。
+          excludeEnemyHeroes: false,
+          // 低门槛池：排除进化卡（EVO_RE=飞仙/戏魂/黄金甲前缀），基础卡即可上阵兑现
+          allowEvolution: t === 'full',
+          // 锁定单兽后搜索空间已缩小：600 次评估足够收敛（强兽稳定100%），
+          // 比 1200 次省一半时间，避免进度长时间停在「对位精修 N/32」。
+          maxEvals: 600,
+          maxPasses: 2,
+        })
+      } catch (e) {
+        return wx.showToast({ title: '生成失败：' + e.message, icon: 'none' })
+      }
+      // 屏蔽后剩余候选不足 16 名英雄 → 已无解（低门槛池不足则直接回退全形态）
+      if (job.candidateCount < 16) {
+        if (t === 'low') return startTier('full')
+        self.setData({
+          genTip: '❌ 屏蔽 ' + bannedNames.length + ' 名英雄后剩余候选不足 16 名——未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。',
+          genRunning: false,
+          genProgress: '',
+          genFailed: true,
+        })
+        return wx.showToast({ title: '未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。', icon: 'none' })
+      }
+      t0 = Date.now()
+      last = 0
+      self.setData({ genRunning: true, genTip: '', genProgress: tierLabel() + '：正在分析敌方阵容…', genFailed: false })
+      setTimeout(tick, 0)
+    }
+    startTier('low')
   },
-  applyGenerated(job, r, pet, cost, scope, verdict) {
+  applyGenerated(job, r, pet, cost, scope, verdict, tier) {
     const slots = job.toSlots(r.state)
     const usedPet = r.pet || pet
     // 胜负判定：动态评估模式以 400 场实战模拟胜率为准（口径=「三排和值高者胜」），
@@ -2085,7 +2107,10 @@ Page({
     if (verdict) {
       const wr = Math.round(verdict.winRate * 100)
       const dgap = Math.round(verdict.ours - verdict.enemy)
-      head = '✅ 已找到可战胜敌方的克制阵容！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
+      // 低门槛池（基础卡）成功时点明口径：用户用基础卡就能兑现这套阵容
+      head = tier === 'low'
+        ? '✅ 已找到低门槛克制阵容（基础卡即可上阵，羁绊/阵营优先）！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
+        : '✅ 已找到可战胜敌方的克制阵容！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
     } else {
       const gap = Math.round(om - em)
       head = '✅ 已找到可战胜敌方的阵容！三排和净差 +' + gap

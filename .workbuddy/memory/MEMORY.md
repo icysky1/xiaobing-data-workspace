@@ -8,8 +8,15 @@
 ## 工程要点
 - 神兽技能/英雄技能量化解析共用 parseDesc/parseSel/resolvePool（lineup.js），改选择器一处全生效；全库审计脚本 tools/audit-skills.js（英雄619/神兽109条未量化清零）。
 - 优化器骨架竞赛：镜像骨架（敌方英雄反打+兽放敌方兽位）是众生平等下最稳起点；seeds 阶段每骨架试兽@前排/后排变体；单兽也精扫 18 格。
-- 回归脚本：tools/test-real-battles.js（四场实战复现）、test-counter-final.js（镜像九婴vs帝江 净差+5597）、test-optimizer.js（≥手工最优3551）、test-lineup23-weight.js、test-pet-skills.js、test-scheme-weaken.js。
+- 回归脚本：tools/test-real-battles.js（四场实战复现）、test-counter-final.js（镜像九婴vs帝江 净差+2511@神兽修复后）、test-optimizer.js（≥手工最优3551）、test-lineup23-weight.js、test-pet-skills.js、test-scheme-weaken.js、compare-stages.js（6场真值逐阶段）、test-counter-dynamic.js（4/4）。
 - Git 提交用临时身份 git -c user.name="WorkBuddy" -c user.email="workbuddy@local"，每次改动留回滚点。
+
+## 神兽战力定案（2026-12-07 443b174，客户端源码+用户实验+6场真值三重实锤）
+- 神兽进场武智 = 自身基础C×阵营 + 同排英雄【基础+羁绊（不含阵营层）】×inherit/100×阵营；继承基数不含阵营/科技/神器/称号/主动技能（客户端 caculateHeroInheritBattleNum，unpacked/107/scripts.dec.bin）。
+- C = 图鉴1级中值(fp/sp)×17.5≈560（鸣蛇910804实测C_f=559/C_i=563；正常游戏93级自身≈7000即成长层）。两兽继承系数均85/85（data/pets.js，petsData=data/pets.js 而非 pages/pets/pets.json）。
+- 神兽有自身基础（用户极限实验：英雄全拿下+神器卸下后鸣蛇仍武/智≈7000），不要回退成纯继承。
+- 修复后：进场态误差平均1.1%/最大2.6%（36/36达标），frame95胜负翻转已修；实战4攻方胜率19.8%→40.7%（仍未过半，中排校准偏差待收数据）。
+- 诊断坑：battleSim res.units 是跳过空位的紧凑数组，定位神兽按 slotIdx find（diag-pet-self-base.js）。
 
 ## 克制阵容生成（2026-12-06 e148a88）
 - 生成必须是「针对敌方的差异化阵容」，不是镜像。三处缺一不可：①优化器自动把敌方在阵英雄加入 bannedNames（excludeEnemyHeroes 开关）；②神兽候选放开 petAll（不再锁当前选中只）；③evaluate 用 dynEval 动态战斗评估（16场三排和净差+胜率），因静态 calcAll 不算单挑腰斩、与实战胜负脱节（偏科强阵静态+1974却动态0%胜率）。固定种子 PRNG(mulberry32 by hashSlots) 保证同阵容可复现，避免采样噪声让搜索横跳。
