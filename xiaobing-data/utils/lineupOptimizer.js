@@ -86,6 +86,11 @@ function createJob(opts) {
   const rng = mulberry32(searchSeed)
   let budgetBonus = 0
   const allowEvo = opts.allowEvolution !== false
+  // 共鸣英雄（cf=1，全库 13 张均为戏魂前缀）限制开关（2026-12-08 用户定案）：
+  // 共鸣是「不需要搭档、全羁绊自动激活」的稀缺资源，普通玩家拥有极少，
+  // 优先级应低于阵营+普通羁绊；两级生成时第 1 级传 allowResonance:false 排除，
+  // 打不赢再回退全池把共鸣当补充。
+  const allowResonance = opts.allowResonance !== false
   // 用户屏蔽的英雄：按精确卡名屏蔽（如「黄金甲·精卫」），不影响同武将的其他卡（如基础「精卫」）
   const bannedNames = {}
   ;(opts.bannedNames || []).forEach((n) => { if (n) bannedNames[n] = 1 })
@@ -146,6 +151,7 @@ function createJob(opts) {
     if (!h || !h.name || !h.quality || h.quality <= 1) return
     if (h.era === '神话' || h.title === '妖魔鬼怪') return
     if (!allowEvo && EVO_RE.test(h.name)) return
+    if (!allowResonance && h.cf === 1) return
     const bn = baseName(h.name)
     if (bannedNames[h.name]) return // 精确卡名命中才排除，进化版与基础版互不影响
     const prev = bestByName[bn]

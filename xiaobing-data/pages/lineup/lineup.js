@@ -1946,8 +1946,14 @@ Page({
     }
     const self = this
     let job = null
+    let tier = 'std'
     let t0 = 0
     let last = 0
+    // 两级生成（2026-12-08 用户定案：共鸣优先级低于阵营+普通羁绊）：
+    //   第 1 级 std  = 排除共鸣英雄（cf=1，全库 13 张均为戏魂前缀）。普通玩家共鸣英雄极少，
+    //                  先用阵营堆+普通羁绊搜——搜出来的阵容绝大多数玩家能原样兑现。
+    //   第 2 级 full = 全池（共鸣作为补充）。std 400 场验证打不赢才回退，绝不虚标胜负。
+    const tierLabel = () => (tier === 'std' ? '🧩 阵营羁绊池' : '⬆ 含共鸣补充')
     const tick = () => {
       let r
       try {
@@ -1960,7 +1966,7 @@ Page({
         if (now - last > 300) {
           last = now
           self.setData({
-            genProgress: '⏳ ' + job.stats.stage + ' · 已评估 ' + job.stats.evals + ' 套（' + Math.round((now - t0) / 1000) + 's）',
+            genProgress: '⏳ ' + tierLabel() + ' · ' + job.stats.stage + ' · 已评估 ' + job.stats.evals + ' 套（' + Math.round((now - t0) / 1000) + 's）',
           })
         }
         return setTimeout(tick, 0)
@@ -1969,7 +1975,7 @@ Page({
       // 关键：验证也必须分片（setTimeout），不能同步 do-while 跑满——同步跑会让 UI 冻结，
       // 表现为进度停在「神兽定位 1/1」不动（用户多次反馈的「卡住」真凶）。
       if (!dynEval) {
-        return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+        return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null, tier)
       }
       let vjob = null
       try {
@@ -1977,77 +1983,89 @@ Page({
         // 400 场足够给出提示胜率（±2.5%），比 800 场快一半
         vjob = battleSim.createJob({ ours: vs.ours, enemy: vs.enemy, sims: 400, opt: {} })
       } catch (e) {
-        return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+        return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null, tier)
       }
       const verifyTick = () => {
         let vr
         try {
           vr = vjob.step(40)
         } catch (e) {
-          return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null)
+          return self.applyGenerated(job, r, pet, Date.now() - t0, scope, null, tier)
         }
         if (!vr.done) {
           const now = Date.now()
           if (now - last > 300) {
             last = now
-            self.setData({ genProgress: '⏳ 实战验证胜率…（' + Math.round((now - t0) / 1000) + 's）' })
+            self.setData({ genProgress: '⏳ ' + tierLabel() + ' · 实战验证胜率…（' + Math.round((now - t0) / 1000) + 's）' })
           }
           return setTimeout(verifyTick, 0)
         }
         const verdict = { winRate: vr.stats.winRate, ours: vr.stats.ours.total, enemy: vr.stats.enemy.total }
-        self.applyGenerated(job, r, pet, Date.now() - t0, scope, verdict)
+        // 两级策略核心：无共鸣阵容打不赢 → 回退全池把共鸣当补充重搜（进度条提示，不弹失败）
+        if (verdict.winRate < 0.5 && tier === 'std') {
+          self.setData({ genProgress: tierLabel() + ' 胜率仅 ' + Math.round(verdict.winRate * 100) + '%，加入共鸣英雄重搜…' })
+          return startTier('full')
+        }
+        self.applyGenerated(job, r, pet, Date.now() - t0, scope, verdict, tier)
       }
       setTimeout(verifyTick, 0)
     }
-    try {
-      job = lineupOptimizer.createJob({
-        // 我方候选按我方神兽等级、敌方按敌方神兽等级
-        calcAll: (model) => calcAll(model, dynLV, dynLVE, dynRank, dynRankE),
-        makeSlots: makeSlots,
-        heroCard: heroCard,
-        petCard: petCard,
-        heroesMap: heroesMap,
-        enemySlots: enemySlots,
-        pet: pet,
-        pets: pets,
-        bannedNames: bannedNames,
-        dynEval: dynEval,
-        // 2026-12-06 用户定案：镜像允许，不要一味镜像，但更不要一刀切排除敌方英雄。
-        // 自动排除敌方在阵英雄会把「用敌方同款英雄拼出更强组合」的正解也禁掉
-        // （实测 Z37 敌方：排除后仅 53% 临界、净差+28；放开后 70% 净差+829），
-        // 导致「明明有能赢的阵容却搜不出来」。放开后由动态评估择优：镜像能赢就用、
-        // 差异化更强就用差异化——实测同号位仅 9/16，并非一味照抄。
-        // 用户手动「屏蔽英雄」（bannedNames）仍然生效。
-        excludeEnemyHeroes: false,
-        // 2026-12-08 用户澄清：进化英雄可以用（进化版+羁绊/阵营=更高战力），
-        // 全形态池单次搜索；「优先羁绊/阵营、不一味单体」由优化器 fetterBias 偏好项
-        // + 修正后的阵营口径（4%~18% 全队按百分点计入）+ syn 排序加分实现。
-        // 同基础英雄只保留一张（游戏规则：拥有进化形态后基础形态消失，赛博·蚩尤与蚩尤不能同阵）。
-        allowEvolution: true,
-        // 锁定单兽后搜索空间已缩小：600 次评估足够收敛（强兽稳定100%），
-        // 比 1200 次省一半时间，避免进度长时间停在「对位精修 N/32」。
-        maxEvals: 600,
-        maxPasses: 2,
-      })
-    } catch (e) {
-      return wx.showToast({ title: '生成失败：' + e.message, icon: 'none' })
+    const startTier = (t) => {
+      tier = t
+      try {
+        job = lineupOptimizer.createJob({
+          // 我方候选按我方神兽等级、敌方按敌方神兽等级
+          calcAll: (model) => calcAll(model, dynLV, dynLVE, dynRank, dynRankE),
+          makeSlots: makeSlots,
+          heroCard: heroCard,
+          petCard: petCard,
+          heroesMap: heroesMap,
+          enemySlots: enemySlots,
+          pet: pet,
+          pets: pets,
+          bannedNames: bannedNames,
+          dynEval: dynEval,
+          // 2026-12-06 用户定案：镜像允许，不要一味镜像，但更不要一刀切排除敌方英雄。
+          // 自动排除敌方在阵英雄会把「用敌方同款英雄拼出更强组合」的正解也禁掉
+          // （实测 Z37 敌方：排除后仅 53% 临界、净差+28；放开后 70% 净差+829），
+          // 导致「明明有能赢的阵容却搜不出来」。放开后由动态评估择优：镜像能赢就用、
+          // 差异化更强就用差异化——实测同号位仅 9/16，并非一味照抄。
+          // 用户手动「屏蔽英雄」（bannedNames）仍然生效。
+          excludeEnemyHeroes: false,
+          // 2026-12-08 用户澄清：进化英雄可以用（进化版+羁绊/阵营=更高战力），
+          // 全形态池单次搜索；「优先羁绊/阵营、不一味单体」由优化器 fetterBias 偏好项
+          // + 修正后的阵营口径（4%~18% 全队按百分点计入）+ syn 排序加分实现。
+          // 同基础英雄只保留一张（游戏规则：拥有进化形态后基础形态消失，赛博·蚩尤与蚩尤不能同阵）。
+          allowEvolution: true,
+          // 共鸣英雄（cf=1 戏魂系）：std 级排除，full 级作为补充放行
+          allowResonance: t === 'full',
+          // 锁定单兽后搜索空间已缩小：600 次评估足够收敛（强兽稳定100%），
+          // 比 1200 次省一半时间，避免进度长时间停在「对位精修 N/32」。
+          maxEvals: 600,
+          maxPasses: 2,
+        })
+      } catch (e) {
+        return wx.showToast({ title: '生成失败：' + e.message, icon: 'none' })
+      }
+      // 屏蔽后剩余候选不足 16 名英雄 → 已无解（std 级候选不足则直接回退全池）
+      if (job.candidateCount < 16) {
+        if (t === 'std') return startTier('full')
+        this.setData({
+          genTip: '❌ 屏蔽 ' + bannedNames.length + ' 名英雄后剩余候选不足 16 名——未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。',
+          genRunning: false,
+          genProgress: '',
+          genFailed: true,
+        })
+        return wx.showToast({ title: '未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。', icon: 'none' })
+      }
+      this.setData({ genRunning: true, genTip: '', genProgress: tierLabel() + '：正在分析敌方阵容…', genFailed: false })
+      t0 = Date.now()
+      last = 0
+      setTimeout(tick, 0)
     }
-    // 屏蔽后剩余候选不足 16 名英雄 → 已无解
-    if (job.candidateCount < 16) {
-      this.setData({
-        genTip: '❌ 屏蔽 ' + bannedNames.length + ' 名英雄后剩余候选不足 16 名——未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。',
-        genRunning: false,
-        genProgress: '',
-        genFailed: true,
-      })
-      return wx.showToast({ title: '未找到可战胜敌方阵容，请尝试更换神兽重新生成阵容。', icon: 'none' })
-    }
-    this.setData({ genRunning: true, genTip: '', genProgress: '正在分析敌方阵容…', genFailed: false })
-    t0 = Date.now()
-    last = 0
-    setTimeout(tick, 0)
+    startTier('std')
   },
-  applyGenerated(job, r, pet, cost, scope, verdict) {
+  applyGenerated(job, r, pet, cost, scope, verdict, tier) {
     const slots = job.toSlots(r.state)
     const usedPet = r.pet || pet
     // 胜负判定：动态评估模式以 400 场实战模拟胜率为准（口径=「三排和值高者胜」），
@@ -2092,7 +2110,9 @@ Page({
     if (verdict) {
       const wr = Math.round(verdict.winRate * 100)
       const dgap = Math.round(verdict.ours - verdict.enemy)
-      head = '✅ 已找到可战胜敌方的克制阵容！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
+      // 层级说明（2026-12-08 共鸣优先级定案）：std=无共鸣（阵营+普通羁绊即可赢）；full=共鸣作为补充
+      const tierNote = tier === 'std' ? '（无共鸣，阵营+羁绊阵容）' : '（含共鸣英雄补充）'
+      head = '✅ 已找到可战胜敌方的克制阵容' + tierNote + '！实战模拟胜率 ' + wr + '%（三排和净差 ' + (dgap >= 0 ? '+' : '') + dgap + '）'
     } else {
       const gap = Math.round(om - em)
       head = '✅ 已找到可战胜敌方的阵容！三排和净差 +' + gap

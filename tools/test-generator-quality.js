@@ -2,7 +2,8 @@
 //   ① 全形态池单次搜索（进化英雄可用，配合羁绊/阵营更强）——弱敌必须能搜到 ≥50% 胜率阵容
 //   ② 同基础英雄不得同阵（游戏规则：拥有进化形态后基础形态消失；
 //      赛博·蚩尤与蚩尤同时出现是用户实测报的 bug）——4 前缀归一检测重复数必须 = 0
-//   ③ 生成不卡（<10s）、兽不被换
+//   ③ 共鸣英雄限制（allowResonance:false，cf=1 全库 13 张均为戏魂）：产出阵容共鸣数必须 = 0
+//   ④ 生成不卡（<10s）、兽不被换
 const fs = require('fs')
 const path = require('path')
 const Module = require('module')
@@ -64,14 +65,28 @@ async function main() {
     total++
     const enemy = slotsOf(code)
     const t0 = Date.now()
-    const job = opt.createJob({
-      calcAll: L.calcAll, makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
-      heroesMap: L.heroesMap, enemySlots: enemy, pet: pet, pets: [pet],
-      bannedNames: [], dynEval: makeDynEval(enemy), allowEvolution: true, maxEvals: 600, maxPasses: 2,
-    })
-    let r; do { r = job.step(300) } while (!r.done)
-    const slots = job.toSlots(r.state)
-    const st = verify(slots, enemy)
+    // 模拟页面 generateCounter 的两级流程：std（无共鸣）→ 验证 <50% 回退 full（共鸣作补充）
+    const runTier = (tier) => {
+      const job = opt.createJob({
+        calcAll: L.calcAll, makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
+        heroesMap: L.heroesMap, enemySlots: enemy, pet: pet, pets: [pet],
+        bannedNames: [], dynEval: makeDynEval(enemy), allowEvolution: true, allowResonance: tier === 'full', maxEvals: 600, maxPasses: 2,
+      })
+      let r; do { r = job.step(300) } while (!r.done)
+      return { job, r }
+    }
+    let tier = 'std'
+    let res = runTier(tier)
+    let slots = res.job.toSlots(res.r.state)
+    let st = verify(slots, enemy)
+    if (st.winRate < 0.5 && tier === 'std') {
+      tier = 'full'
+      res = runTier(tier)
+      slots = res.job.toSlots(res.r.state)
+      st = verify(slots, enemy)
+    }
+    const job = res.job
+    const r = res.r
     const dt = (Date.now() - t0) / 1000
     // 同基础英雄重复检测（4 前缀归一）
     const seen = {}
@@ -84,12 +99,16 @@ async function main() {
       seen[bn] = 1
     }
     const petOK = r.pet && r.pet.name === petName
+    // 共鸣限制：std 级（无共鸣池）结果不得含 cf=1；full 级允许共鸣作为补充
+    let reso = 0
+    for (let i = 0; i < 18; i++) { const u = slots[i] && slots[i].unit; if (u && u.cf === 1) reso++ }
+    const resoOK = tier === 'full' || reso === 0
     // 胜率门槛只对强兽（雷兽）成立：胜率随用户所选兽本身强弱，生成器不换兽（2026-12-06 定案）
     const needWin = petName === '雷兽'
-    const ok = dup === 0 && petOK && dt < 10 && (!needWin || st.winRate >= 0.5)
+    const ok = dup === 0 && petOK && dt < 10 && resoOK && (!needWin || st.winRate >= 0.5)
     if (ok) pass++
     const syn = Math.round(job.synOfState(r.state))
-    console.log('[' + name + '/' + petName + '] 胜率' + (st.winRate * 100).toFixed(1) + '% syn=' + syn + ' 重复=' + dup + ' 兽=' + (r.pet ? r.pet.name : '?') + ' (' + dt.toFixed(1) + 's) ' + (ok ? '✅' : '❌ ' + [dup > 0 ? '重复' : '', !petOK ? '换兽' : '', dt >= 10 ? '慢' : '', (needWin && st.winRate < 0.5) ? '弱敌未胜' : ''].filter(Boolean).join('/')))
+    console.log('[' + name + '/' + petName + '] 层级=' + tier + ' 胜率' + (st.winRate * 100).toFixed(1) + '% syn=' + syn + ' 重复=' + dup + ' 共鸣=' + reso + ' 兽=' + (r.pet ? r.pet.name : '?') + ' (' + dt.toFixed(1) + 's) ' + (ok ? '✅' : '❌ ' + [dup > 0 ? '重复' : '', !resoOK ? '共鸣混入' : '', !petOK ? '换兽' : '', dt >= 10 ? '慢' : '', (needWin && st.winRate < 0.5) ? '弱敌未胜' : ''].filter(Boolean).join('/')))
   }
   console.log('\n通过 ' + pass + '/' + total)
   if (pass < total) process.exit(1)
