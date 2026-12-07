@@ -143,6 +143,34 @@ function createJob(opts) {
   const enemyRowVal = { front: 0, mid: 0, back: 0 }
   if (enemyRows) enemyRows.forEach((x) => { enemyRowVal[x.row] = x.v })
   const enemyRowSum = enemyRowVal.front + enemyRowVal.mid + enemyRowVal.back
+  // 军师技（2026-11-01 客户端 animalAdviser 破译 + 2026-12-08 用户定案）：
+  // 不是「持有者」技能——双方比较后排智力总和（技能结算后），更强一方发动；
+  // 等级 = 敌方后排智力/己方后排智力（千分比）：≥1000(均势)→L1 万箭齐发，714-833→L2，
+  // 526-714→L3，400-526→L4 昆阳陨星，333-400→L5，250-333→L6，200-250→L7，<200(碾压5倍+)→L8。
+  // 效果为对敌减益：L1-3 前排武力-4/5/6%，L4-8 全体武智-7/10/15/20/30%。
+  // 「我方军师技:效果+X%」等元效果只是发动后的百分点修正（伏羲+3%等），排序中只作小项。
+  const SCHEME_LV = [
+    // [比值上限(敌/我)，是否削全体，削减百分点]
+    [1000, false, 4], [833, false, 5], [714, false, 6], [526, true, 7],
+    [400, true, 10], [333, true, 15], [250, true, 20], [0, true, 30],
+  ]
+  const schemeLvOf = (ratio) => {
+    for (let k = 0; k < SCHEME_LV.length; k++) if (ratio >= SCHEME_LV[k][0]) return { all: SCHEME_LV[k][1], pts: SCHEME_LV[k][2] }
+    return { all: true, pts: 30 }
+  }
+  const schemeMetaOf = (desc) => {
+    const out = { boost: 0, weaken: 0, immune: 0 }
+    String(desc || '').split(/[\n;；]/).forEach((line) => {
+      const b = line.match(/我方军师技[::]?\s*效果\s*\+\s*(\d+(?:\.\d+)?)\s*%/)
+      if (b) out.boost += parseFloat(b[1])
+      const w = line.match(/敌[方军]的?军师技效果\s*-\s*(\d+(?:\.\d+)?)\s*%/)
+      if (w) out.weaken += parseFloat(w[1])
+      if (/无视敌军的?军师技/.test(line)) out.immune = 1
+    })
+    return out
+  }
+  // 敌方后排战力（=后排智力合计口径，与 poolBases 的 avg(iq) 同量纲）
+  const enemyBackVal = enemyRowVal.back
 
   // ---------- 候选池：排除 NPC/神话系与被屏蔽英雄，同名（含进化卡）取品质最高的一张 ----------
   const bestByName = {}
@@ -265,6 +293,34 @@ function createJob(opts) {
     })
     return pts
   }
+  // 军师技对轰估计（机制见 SCHEME_LV 注释）：我方可达后排智力 = 池内前 6 高智合计（骨架后排 6 人）。
+  // 对轰胜负是池级估计——「后排智力高低」的价值已由 back 键的 i 排序 + 骨架后排先填高智承载；
+  // 这里只把赢/输档位按真实档位表折算成削减点数，作为元效果（boost/immune/weaken）的计价基数：
+  // 赢面才计 boost（发动后每 +1 百分点多削敌方），输面才计 immune/weaken（减免敌方发动）。
+  const backRef = poolBases
+    .map((bn) => avg(bestByName[bn].iq))
+    .sort((a, b) => b - a)
+    .slice(0, 6)
+    .reduce((a, b) => a + b, 0)
+  const weWinScheme = enemyBackVal > 0 && backRef > enemyBackVal
+  let schemeWinBase = 0
+  let schemeWinLv = 0
+  let schemeLoseBase = 0
+  let schemeLoseLv = 0
+  if (enemyBackVal > 0 && backRef > 0) {
+    if (backRef > enemyBackVal) {
+      // 我方发动：比值 = 敌/我 < 1000，压得越狠档位越高（<200 → L8 智商碾压 -30% 全体）
+      const lv = schemeLvOf(enemyBackVal / backRef)
+      schemeWinBase = lv.all ? enemyRowSum : enemyRowVal.front
+      schemeWinLv = lv.pts
+    } else {
+      // 敌方发动：比值 = 我/敌 < 1000，我方后排被压得越惨敌方档位越高
+      // （损失基数以敌方排布量级近似——候选阶段无法预知我方最终排布，仅作排序引导）
+      const lv = schemeLvOf(backRef / enemyBackVal)
+      schemeLoseBase = lv.all ? enemyRowSum : enemyRowVal.front
+      schemeLoseLv = lv.pts
+    }
+  }
   const scored = Object.keys(bestByName).map((bn) => {
     const h = bestByName[bn]
     const f = avg(h.force)
@@ -274,7 +330,14 @@ function createJob(opts) {
     const syn = (bondPctOf(h, poolBases) + eraPctFor(h.era)) / 100
     // 减益价值：敌方削弱折算等效点数，按目标排加进对应排序键（每键封顶，避免淹没数值排序）
     const dp = debuffPtsOf(desc)
-    const dpT = dp.front + dp.mid + dp.back + dp.all
+    // 军师技元效果小项（主货币是后排智力本身，元效果只是发动后的百分点修正）：
+    // boost 只在赢面计价（我方发动，效果+X% → 多削敌方 base×X%）；immune/weaken 只在输面计价。
+    // ÷2 折半保持 tie-break 量级，防止伏羲类低智持有者喧宾夺主挤掉高智英雄。
+    const sm = schemeMetaOf(desc)
+    const schemePts = weWinScheme
+      ? (sm.boost * schemeWinBase) / 200
+      : ((sm.immune * schemeLoseLv + sm.weaken) * schemeLoseBase) / 200
+    const dpT = dp.front + dp.mid + dp.back + dp.all + schemePts
     return {
       h: h, f: f, i: i, syn: syn, dp: dp, dpT: dpT,
       // 站位敏感：技能价值依赖释放时机/所处号位（引擎按号位 1→18 交替结算，
@@ -286,8 +349,10 @@ function createJob(opts) {
       // 叠加固定加分让「凑羁绊/凑阵营档」的英雄与纯数值英雄在短名单里有一战之力
       front: f * (1 + syn) * 1.5 + syn * SYN_SORT,
       mid: (f + i) * (1 + syn) + syn * SYN_SORT,
-      back: i * (1 + syn) + syn * SYN_SORT,
-      util: /(敌方|敌军)/.test(desc) ? 2 : 0,
+      // 军师技元效果价值只进 back 键：归属由后排智力对轰决定，元效果持有者天然该往后排放
+      back: i * (1 + syn) + syn * SYN_SORT + schemePts,
+      // 军师技元效果描述多为「我方军师技…」不含「敌方」，需显式纳入 util 入围
+      util: /(敌方|敌军)|军师技/.test(desc) ? 2 : 0,
     }
   })
   const sortBy = (key) => scored.slice().sort((a, b) => b[key] - a[key]).map((x) => x.h)
