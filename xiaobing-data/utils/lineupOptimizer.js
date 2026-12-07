@@ -10,7 +10,10 @@
 const teamBuffData = require('../data/teamBuff.js')
 const eraSkillData = require('../data/eraSkill.js')
 // 号位规则沿用客户端：前排[1,4,7,10,13,16] 中排[2,5,8,11,14,17] 后排[3,6,9,12,15,18]
-const EVO_RE = /^(飞仙|戏魂|黄金甲)·/
+// 进化卡前缀（2026-12-08 补赛博·）：四种前缀共 108 张，基础卡带 evolve 字段指向进化形态 id。
+// 同一基础英雄只保留一张（品质最高）——游戏规则：拥有进化形态后基础形态从卡池消失，
+// 赛博·蚩尤与蚩尤同阵是不可能实现的阵容（用户实测反馈）
+const EVO_RE = /^(飞仙|戏魂|黄金甲|赛博)·/
 const ROWS = { back: [0, 1, 2, 3, 4, 5], mid: [6, 7, 8, 9, 10, 11], front: [12, 13, 14, 15, 16, 17] }
 const ROW_OF = {}
 Object.keys(ROWS).forEach((r) => ROWS[r].forEach((i) => { ROW_OF[i] = r }))

@@ -1,6 +1,6 @@
-// 羁绊偏好对照实验：fetterBias=0（纯战力口径）vs fetterBias=1（羁绊/阵营优先）
-// 指标：400场实战验证胜率、净差、羁绊+阵营pct合计(syn)、激活羁绊英雄数、与敌方同英雄数
-// 用途：验证「优先羁绊降英雄门槛」不牺牲胜率
+// 羁绊/阵营偏好档位标定：在不同 bias 与不同敌方下比较 胜率/净差/syn/重复基础英雄
+// 用法: node tools/test-fetter-bias.js <bias> [pets逗号分隔]
+// 指标：400场实战验证胜率、净差、羁绊+阵营pct合计(syn)、激活羁绊英雄数、同基础英雄重复数(必须=0)
 const fs = require('fs')
 const path = require('path')
 const Module = require('module')
@@ -18,7 +18,12 @@ const L = m.exports
 const battle = require(path.join(ROOT, 'xiaobing-data/utils/battleSim.js'))
 const opt = require(path.join(ROOT, 'xiaobing-data/utils/lineupOptimizer.js'))
 
-const CODE_ENEMY = 'Z3f__CGyGkQcRiG6OUOSPuAUQAEIO0RCH4QmG3vLpArRmV'
+const ENEMIES = {
+  UAU弱敌: 'Z3_f_UAUGyGkAeEGEIO4GwPuOSO0RCGqQmQAG7vLqgCsoE',
+  Z3f强敌: 'Z3f__CGyGkQcRiG6OUOSPuAUQAEIO0RCH4QmG3vLpArRmV',
+  帝江镜像: 'Z3f__CGyGkQcRiG6OUOSPuAUQAEIO0RCH4QmObvLpA_qV3',
+}
+const EVO_RE = opt.EVO_RE
 const PET_MIN = L.formationCode.PET_MIN
 const LV = 110
 function slotsOf(code) {
@@ -31,10 +36,9 @@ function slotsOf(code) {
   })
   return slots
 }
-const enemy = slotsOf(CODE_ENEMY)
 const petByName = {}; Object.values(L.petsData).forEach((p) => { petByName[p.name] = p })
 
-function makeDynEval() {
+function makeDynEval(enemy) {
   return (oursSlots, enemySlotsForEval) => {
     const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
     const sides = L.buildBattleSides(oursSlots, foeSlots, LV, LV, 0, 0)
@@ -44,8 +48,7 @@ function makeDynEval() {
     return { score: (st.ours.total - st.enemy.total) + (st.winRate - 0.5) * 200, ours: st.ours.total, enemy: st.enemy.total }
   }
 }
-
-function verify(slots) {
+function verify(slots, enemy) {
   const sides = L.buildBattleSides(slots, enemy, LV, LV, 0, 0)
   const job = battle.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 400, opt: {} })
   let rr; do { rr = job.step(200) } while (!rr.done)
@@ -54,52 +57,50 @@ function verify(slots) {
 
 async function main() {
   const bias = Number(process.argv[2] || 1)
-  const pets = process.argv[3] ? process.argv[3].split(',') : ['鸣蛇', '雷兽']
-  const allowEvo = process.argv[4] !== '0'
-  const rows = []
+  const pets = process.argv[3] ? process.argv[3].split(',') : ['雷兽']
+  const results = []
   for (const petName of pets) {
     const picked = petByName[petName]
-    for (let trial = 1; trial <= 2; trial++) {
+    for (const [ename, code] of Object.entries(ENEMIES)) {
+      const enemy = slotsOf(code)
       const t0 = Date.now()
       const job = opt.createJob({
         calcAll: L.calcAll, makeSlots: L.makeSlots, heroCard: L.heroCard, petCard: L.petCard,
         heroesMap: L.heroesMap, enemySlots: enemy, pet: picked, pets: [picked],
-        bannedNames: [], dynEval: makeDynEval(), allowEvolution: allowEvo, maxEvals: 600, maxPasses: 2,
+        bannedNames: [], dynEval: makeDynEval(enemy), allowEvolution: true, maxEvals: 600, maxPasses: 2,
         fetterBias: bias,
       })
       let r; do { r = job.step(300) } while (!r.done)
       const slots = job.toSlots(r.state)
-      const st = verify(slots)
+      const st = verify(slots, enemy)
       const dt = (Date.now() - t0) / 1000
-      let same = 0
+      // 同基础英雄重复检测（4 前缀归一）：生成阵容内不得出现同一基础英雄的两个形态
+      const seen = {}
+      let dup = 0
       for (let i = 0; i < 18; i++) {
-        const au = slots[i] && slots[i].unit, eu = enemy[i] && enemy[i].unit
-        if (!au || !eu || au.kind === 'pet' || eu.kind === 'pet') continue
-        if (au.name === eu.name) same++
+        const u = slots[i] && slots[i].unit
+        if (!u || u.kind === 'pet') continue
+        const bn = u.name.replace(EVO_RE, '')
+        if (seen[bn]) dup++
+        seen[bn] = 1
       }
       const syn = Math.round(job.synOfState(r.state))
       const bonds = job.bondCountOfState(r.state)
-      // 阵容构成：进化卡数 / 品质分布 / 时代分布 —— 衡量「对英雄的要求」
-      let evo = 0
-      const qCnt = {}, eraCnt = {}
-      const names = []
+      const eraTop = {}
       for (let i = 0; i < 18; i++) {
-        const u = r.state[i]
-        if (!u || u.name === picked.name) continue
+        const u = slots[i] && slots[i].unit
+        if (!u || u.kind === 'pet') continue
         const h = L.heroesMap[u.id] || u
-        const q = h.quality || '?'
-        qCnt[q] = (qCnt[q] || 0) + 1
-        const era = h.era || '无'
-        eraCnt[era] = (eraCnt[era] || 0) + 1
-        if (opt.EVO_RE.test(h.name)) evo++
-        names.push(h.name + '(q' + q + ',' + era + ')')
+        if (h.era) eraTop[h.era] = (eraTop[h.era] || 0) + 1
       }
-      rows.push({ pet: petName, trial, win: st.winRate, net: Math.round(st.ours.total - st.enemy.total), syn, bonds, same, evo, dt: dt.toFixed(1) })
-      console.log('[bias=' + bias + (allowEvo ? '' : ' 基础池') + '] ' + petName + '#' + trial + ' (' + dt.toFixed(1) + 's): 胜率' + (st.winRate * 100).toFixed(1) + '% 净差' + Math.round(st.ours.total - st.enemy.total) + ' syn=' + syn + ' 激活羁绊英雄=' + bonds + '/16 同敌方=' + same + ' 进化卡=' + evo + ' 品质' + JSON.stringify(qCnt) + ' 时代' + JSON.stringify(eraCnt))
-      console.log('  阵容: ' + names.join(' '))
+      const topStr = Object.entries(eraTop).sort((a, b) => b[1] - a[1]).slice(0, 2).map((x) => x[0] + '×' + x[1]).join(' ')
+      results.push({ ename, win: st.winRate, net: Math.round(st.ours.total - st.enemy.total), syn, bonds, dup, dt })
+      console.log('[bias=' + bias + '] ' + ename + '/' + petName + ' (' + dt.toFixed(1) + 's): 胜率' + (st.winRate * 100).toFixed(1) + '% 净差' + Math.round(st.ours.total - st.enemy.total) + ' syn=' + syn + ' 羁绊英雄=' + bonds + '/16 重复=' + dup + ' 时代Top=' + topStr + (dup > 0 ? ' ❌重复基础英雄' : ''))
     }
   }
-  const avg = (k) => rows.reduce((s, r) => s + r[k], 0) / rows.length
-  console.log('--- bias=' + bias + ' 汇总: 平均胜率 ' + (avg('win') * 100).toFixed(1) + '% 平均syn ' + avg('syn').toFixed(0) + ' 平均激活羁绊英雄 ' + avg('bonds').toFixed(1))
+  const avg = (k) => results.reduce((s, r) => s + r[k], 0) / results.length
+  const dupAny = results.some((r) => r.dup > 0)
+  console.log('--- bias=' + bias + ' 汇总: 平均胜率 ' + (avg('win') * 100).toFixed(1) + '% 平均syn ' + avg('syn').toFixed(0) + ' 平均羁绊英雄 ' + avg('bonds').toFixed(1) + (dupAny ? ' ❌存在重复' : ' 无重复基础英雄'))
+  if (dupAny) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

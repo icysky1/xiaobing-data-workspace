@@ -24,6 +24,13 @@
 - 评估口径铁律：凡「生成/优化阵容」的胜负评判一律用动态 battleSim，不用静态 calcAll 净差；只有纯面板展示/诊断用静态。
 - 神兽锁定用户选定（2026-12-06 f243df3）：克制生成 pets 必须用 pickedPets()（面板选定单只），不要放开 petAll——全兽粗筛会对上百只兽各跑16场评估卡在「神兽择优」。优化器只为选定兽挑格位，阶段名「神兽定位」。用户要的是"用我选的兽生成克制阵容"，胜率随兽本身强弱（偏科敌方下雷兽99.9%/鸣蛇3%），生成器不擅自换兽。
 
+## 两级生成·低门槛优先（2026-12-08 40eca99，用户定案：优先羁绊/阵营降低英雄门槛）
+- generateCounter 两级：low=基础卡池（allowEvolution=false，排除 EVO_RE=飞仙/戏魂/黄金甲）→ 400场验证 winRate≥0.5 即采用（提示「低门槛克制阵容」）；不足回退 full=全形态池。胜负始终实战模拟裁决，绝不虚标。
+- 根因：戏魂系列 q6 全 cf=1 共鸣（全羁绊自动激活40~60%），ft.number 羁绊要求堆5品 → 评分天然偏爱高门槛卡。基础池内水平接近时动态评估自发选羁绊/阵营堆（实测春秋×7、五代十国×10），无需强偏置。
+- 阵营 buff 单位 bug 已修：teamBuff pct 0.4~1.8=4%~18% 小数，setEraPct 曾混入百分点求和低估百倍；现在 setEraPct 用百分点（×100），eraPctFor 用小数（eraSkillPts/100）。
+- evaluate 偏好项 fetterBias（默认1，0=关）：SYN_EVAL_UNIT=2 tie-break 量级。unit=8 会反噬（雷兽32.8%→6.3%），不要再调大；SYN_SORT=2000 只影响短名单入围。诊断接口 job.synOfState/bondCountOfState。
+- 验证：tools/test-two-tier.js（3/3：弱敌UAU低门槛94.8%进化卡=0；强敌自动回退）、test-fetter-bias.js（bias 对照）。强敌全形态池仍是 q6 戏魂堆=引擎真实解（cf 自带高加成）。
+
 ## 增幅机制（2026-12-05 实战4实锤）
 - 「受到所有技能加成效果+50%」：被增幅单位后续技能正增量×1.5，负增量不放大；号位技/阵营技都放大。battleSim fireRaw amp 分支 + applyActiveDelta 乘数，报文由 sidePackets kind:'amp' 提供。
 - computeSide trace 模式必须剔除 amp 效果：静态期望折算（随机1名+50%→全体×1.1）与动态实放双重计入，且经 era 快照复利放大。静态面板折算保留。
