@@ -48,6 +48,10 @@ const DEFAULTS = {
   noise: 0.02, // 终局和值完全相等（镜像等）时的战斗内浮动（±2%），正常分胜负时不用
   finalMult: 1, // 2026-12-03 去掉「主战/防守 +100%」全局 ×2，按结算原值（1 倍）
   instantRatio: 0.5, // 秒杀线：弱方 power / 强方 power ≤ 0.5（2 倍）即秒杀
+  // 单场数值浮动（roll）：每个单位进场武力/智力按 ±roll 均匀抽样。
+  // 依据 2026-12-10 回放实测：同一套阵容连打 12 场，逐号位进场武/智波动 9~13%、
+  // 三排和波动 4.1%，而模拟器用区间中点时几乎不动（±0.25%）——缺的就是这一层 roll。
+  roll: 0.05,
 }
 
 function rnd() {
@@ -71,8 +75,10 @@ function unitPower(u, fm) {
   const dim = u.dim === undefined ? 1 : u.dim
   const pfm = u.pfm === undefined ? 1 : u.pfm
   const pim = u.pim === undefined ? 1 : u.pim
-  let f = Math.max(0, ((fr[0] + fr[1]) / 2 + u.df) * (1 + u.pf) * pfm * dfm + (u.addF || 0))
-  let i = Math.max(0, ((ir[0] + ir[1]) / 2 + u.di) * (1 + u.pi) * pim * dim + (u.addI || 0))
+  const rf = u.rf === undefined ? 1 : u.rf
+  const ri = u.ri === undefined ? 1 : u.ri
+  let f = Math.max(0, ((fr[0] + fr[1]) / 2 * rf + u.df) * (1 + u.pf) * pfm * dfm + (u.addF || 0))
+  let i = Math.max(0, ((ir[0] + ir[1]) / 2 * ri + u.di) * (1 + u.pi) * pim * dim + (u.addI || 0))
   if (u.halfF) f *= 0.5 // 单挑败者：武力 -50%
   const p = u.row === 'front' ? f * 1.5 : u.row === 'mid' ? f + i : i
   return Math.max(0, p) * fm
@@ -82,7 +88,8 @@ function curForce(u) {
   const fr = pinRange(u.baseFmin, u.baseFmax, u.pinF, u.pinFp)
   const dfm = u.dfm === undefined ? 1 : u.dfm
   const pfm = u.pfm === undefined ? 1 : u.pfm
-  let f = Math.max(0, ((fr[0] + fr[1]) / 2 + u.df) * (1 + u.pf) * pfm * dfm + (u.addF || 0))
+  const rf = u.rf === undefined ? 1 : u.rf
+  let f = Math.max(0, ((fr[0] + fr[1]) / 2 * rf + u.df) * (1 + u.pf) * pfm * dfm + (u.addF || 0))
   if (u.halfF) f *= 0.5
   return f
 }
@@ -129,6 +136,8 @@ function prepare(side) {
     inheritI: u.inheritI || 0,
     selfF: u.selfF || 0, // 神兽图鉴1级中值（自身基础底数，updatePets 用）
     selfI: u.selfI || 0,
+    schemeImmune: u.schemeImmune || 0, // 无视敌军军师技效果的覆盖比例
+    negResist: u.negResist || 0,
     dfm: 1,
     dim: 1,
     pfm: 1,
@@ -172,11 +181,12 @@ function prepare(side) {
     power: side.power || 0, // 基础战力（先手/秒杀判定），缺省用场上底子合计
     finalMult: side.finalMult,
     soloBoosts: soloBoosts,
+    scheme: side.schemeSpec || null, // 军师技规格：{ table:[{lo,hi,f,i,name,lv}], add:百分点 }
   }
 }
 
 // 每场的可变状态
-function cloneState(p) {
+function cloneState(p, roll) {
   const units = []
   for (let i = 0; i < p.units.length; i++) {
     const u = p.units[i]
@@ -193,6 +203,8 @@ function cloneState(p) {
       inheritI: u.inheritI || 0,
       selfF: u.selfF || 0,
       selfI: u.selfI || 0,
+      schemeImmune: u.schemeImmune || 0,
+      negResist: u.negResist || 0,
       df: 0,
       di: 0,
       pf: 0,
@@ -209,6 +221,8 @@ function cloneState(p) {
       pinFp: undefined,
       pinI: undefined,
       pinIp: undefined,
+      rf: roll ? 1 + (rnd() * 2 - 1) * roll : 1, // 单场武力浮动
+      ri: roll ? 1 + (rnd() * 2 - 1) * roll : 1, // 单场智力浮动
       halfF: false,
       silenced: false,
       negImmune: false,
@@ -254,7 +268,24 @@ function curIntel(u) {
   const ir = pinRange(u.baseImin, u.baseImax, u.pinI, u.pinIp)
   const dim = u.dim === undefined ? 1 : u.dim
   const pim = u.pim === undefined ? 1 : u.pim
-  return Math.max(0, ((ir[0] + ir[1]) / 2 + u.di) * (1 + u.pi) * pim * dim + (u.addI || 0))
+  const ri = u.ri === undefined ? 1 : u.ri
+  return Math.max(0, ((ir[0] + ir[1]) / 2 * ri + u.di) * (1 + u.pi) * pim * dim + (u.addI || 0))
+}
+
+// ---------- 军师技判定值（客户端 getBackBattleNum 口径） ----------
+// 客户端源码（unpacked/107/scripts/scripts.dec.bin game.js:310351）：
+//   getBackBattleNum(t){ 遍历 F.inst.backPostion=[3,6,9,12,15,18]（= 后排 6 个号位），
+//     state>=skill 时取 hero.data.skill_intelligence（技能结算后的智力），累加 }
+// 双方各自得到「后排智力之和」，比值 = 弱方/强方（千分比）→ SCHEME_TABLE 定档，强方发动。
+// 注意：判定时刻在「阵容技后、军师技前」——军师技自身的削减不计入分母。
+function backIntelSum(state) {
+  let s = 0
+  for (let i = 0; i < state.units.length; i++) {
+    const u = state.units[i]
+    if (u.row !== 'back') continue
+    s += Math.round(curIntel(u))
+  }
+  return s
 }
 
 // 把一条技能结算到场上（side = 释放方，foe = 对方）
@@ -433,6 +464,41 @@ function fireSlotPhase(pA, pB, A, B, order, phase, tally) {
 const ENTRY_REF = { mode: 'entry' }
 const CUR_REF = { mode: 'cur' }
 
+// 军师技结算（客户端口径，2026-12-10 定案）
+//   判定值 = 双方「后排 6 个号位(3,6,9,12,15,18) 技能结算后的智力」之和（game.js getBackBattleNum）
+//   强方发动；档位 = 弱/强 千分比落入 spec.table 的区间（[833,1000]=1级 … [0,200)=8级）
+//   效果 = 削减对方（L1-3 仅前排武力，L4-8 全体武力智力）「发动时当前值 × 百分点」
+//   “无视敌军的军师技效果”按单位覆盖比例折掉（与静态 (1-schemeImmune) 同口径）
+function fireScheme(spec, caster, foe, tally) {
+  if (!spec || !spec.table || !spec.table.length) return null
+  const own = backIntelSum(caster)
+  const opp = backIntelSum(foe)
+  if (own <= 0) return null
+  const lo = Math.min(own, opp)
+  const hi = Math.max(own, opp)
+  const ratio = hi > 0 ? Math.max(0, Math.round((lo / hi) * 1000)) : 0
+  const t = spec.table
+  let tier = null
+  for (let i = 0; i < t.length; i++) if (ratio >= t[i].lo && ratio < t[i].hi) { tier = t[i]; break }
+  if (!tier) tier = ratio >= t[0].hi ? t[0] : t[t.length - 1]
+  const pf = Math.max(0, (tier.f || 0) + (spec.add || 0))
+  const pi = Math.max(0, (tier.i || 0) + (spec.add || 0))
+  const info = { lv: tier.lv, name: tier.name, ratio: ratio, pf: pf, pi: pi, all: !!(tier.i > 0), ownBack: own, oppBack: opp }
+  if (pf <= 0 && pi <= 0) return info // 加成被完全抵消
+  for (let i = 0; i < foe.units.length; i++) {
+    const u = foe.units[i]
+    if (!info.all && u.row !== 'front') continue
+    const cut = (1 - (u.schemeImmune || 0)) * (1 - (u.negResist || 0))
+    if (cut <= 0) continue
+    const d = {}
+    if (pf > 0) d.apF = -(pf / 100) * cut
+    if (pi > 0 && info.all) d.apI = -(pi / 100) * cut
+    applyActiveDelta(u, d, CUR_REF)
+  }
+  tally.scheme = (tally.scheme || 0) + 1
+  return info
+}
+
 // 前排武力最高者（单挑选手）。神兽不参与单挑：规则原文是「前排武力最高英雄」；
 // 且神兽继承同排英雄武力后常成为前排最高值（如帝江站前排1号位继承 2793），
 // 会霸占单挑位并把镜像对撞打成「神兽 vs 神兽平手→攻方恒胜」。
@@ -455,8 +521,9 @@ function runOnce(oursSide, enemySide, opt) {
   const o = opt || {}
   const noise = o.noise === undefined ? DEFAULTS.noise : o.noise
   const fm = o.finalMult === undefined ? (pA.finalMult || DEFAULTS.finalMult) : o.finalMult
-  const A = cloneState(pA)
-  const B = cloneState(pB)
+  const roll = o.roll === undefined ? DEFAULTS.roll : o.roll
+  const A = cloneState(pA, roll)
+  const B = cloneState(pB, roll)
   const tally = { fired: 0, silencedFoe: 0, immune: 0 }
   const startOurs = totalOf(A, fm)
   const startEnemy = totalOf(B, fm)
@@ -538,10 +605,31 @@ function runOnce(oursSide, enemySide, opt) {
   }
   if (trace) trace('阵容技后')
 
-  // 5) 军师技：静态已判定胜方与档位，这里只负责在技能之后结算
+  // 军师技判定点：阵容技结算后、军师技释放前的双方后排智力之和（客户端 getBackBattleNum 口径）
+  // 这个值就是回放里「我方后排 vs 敌方后排」那一组对比数，也是定档唯一依据。
+  const backI = { ours: backIntelSum(A), enemy: backIntelSum(B) }
+  if (o.onPreScheme) o.onPreScheme(A, B, backI)
+
+  // 5) 军师技：后端排智力强的一方发动，档位按「弱/强」千分比当场定（客户端 getBackBattleNum 口径）
   //    增量参考值 = 发动时的当前值（314458 实测：历史修正 -306 = 10%×3062）
-  for (let i = 0; i < pA.schemes.length; i++) fire(pA.schemes[i].sk, A, B, tally, { own: CUR_REF, foe: CUR_REF })
-  for (let i = 0; i < pB.schemes.length; i++) fire(pB.schemes[i].sk, B, A, tally, { own: CUR_REF, foe: CUR_REF })
+  let schemeInfo = null
+  if (!o.skipScheme) {
+    if (pA.scheme || pB.scheme) {
+      // 严格比较；完全相等（镜像/贴脸）时掷硬币，不能固定判给我方——
+      // 固定给我方会让镜像对局白送一个军师技（实测纯镜像胜率 53%→68% 的偏差来源）
+      const casterIsOurs = backI.ours === backI.enemy ? rnd() < 0.5 : backI.ours > backI.enemy
+      schemeInfo = casterIsOurs
+        ? fireScheme(pA.scheme, A, B, tally)
+        : fireScheme(pB.scheme, B, A, tally)
+      if (schemeInfo) schemeInfo.caster = casterIsOurs ? 'ours' : 'enemy'
+      updatePets(A)
+      updatePets(B)
+    } else {
+      // 兼容旧报文路径（skills 里带 phase='scheme' 的静态档位）
+      for (let i = 0; i < pA.schemes.length; i++) fire(pA.schemes[i].sk, A, B, tally, { own: CUR_REF, foe: CUR_REF })
+      for (let i = 0; i < pB.schemes.length; i++) fire(pB.schemes[i].sk, B, A, tally, { own: CUR_REF, foe: CUR_REF })
+    }
+  }
   if (trace) trace('军师技后')
 
   // 6) 单挑：基础概率 50%（穷奇·背水一战类按持有者侧净加成调整，持有者被沉默则失效），
@@ -580,6 +668,8 @@ function runOnce(oursSide, enemySide, opt) {
     fired: tally.fired,
   })
   res.solo = solo
+  res.backI = backI
+  res.scheme = schemeInfo
   const ro = res.ours
   const re = res.enemy
   let rowWin = 0
@@ -609,8 +699,8 @@ function runOnce(oursSide, enemySide, opt) {
 
 function powerWithPassives(p, foeP) {
   // 缺省 power 时：底子 + 被动（阵营效果 + 羁绊）后的战力
-  const A2 = cloneState(p)
-  const B2 = cloneState(foeP)
+  const A2 = cloneState(p, 0)
+  const B2 = cloneState(foeP, 0)
   const tally = { fired: 0, silencedFoe: 0, immune: 0 }
   for (let i = 0; i < p.passives.length; i++) fire(p.passives[i].sk, A2, B2, tally)
   return totalOf(A2, p.finalMult || DEFAULTS.finalMult)
@@ -658,6 +748,7 @@ function createJob(opts) {
     rowWinOurs: 0, rowWinEnemy: 0, rowDecided: 0,
     rowRate: { front: 0, mid: 0, back: 0 },
     silencedOurs: 0, silencedEnemy: 0,
+    schemeN: 0, schemeLvSum: 0, schemeOurs: 0, schemeLvCnt: {}, schemeName: '', schemeLvName: {},
     startOurs: 0, startEnemy: 0,
     ours: { front: 0, mid: 0, back: 0, total: 0, min: Infinity, max: -Infinity },
     enemy: { front: 0, mid: 0, back: 0, total: 0, min: Infinity, max: -Infinity },
@@ -665,6 +756,21 @@ function createJob(opts) {
 
   function summary() {
     const n = Math.max(1, acc.n)
+    const schemeStat = () => {
+      if (!acc.schemeN) return null
+      let best = 0, bestN = 0
+      Object.keys(acc.schemeLvCnt).forEach((k) => {
+        if (acc.schemeLvCnt[k] > bestN) { bestN = acc.schemeLvCnt[k]; best = +k }
+      })
+      return {
+        lv: best, // 出现最多的档位
+        name: acc.schemeLvName[best] || acc.schemeName,
+        lvShare: bestN / acc.schemeN,
+        avgLv: Math.round((acc.schemeLvSum / acc.schemeN) * 10) / 10,
+        oursRate: acc.schemeOurs / acc.schemeN, // 我方发动的比例
+        tiers: acc.schemeLvCnt,
+      }
+    }
     const wrap = (o) => ({
       front: Math.round(o.front / n),
       mid: Math.round(o.mid / n),
@@ -699,6 +805,7 @@ function createJob(opts) {
       avgSilencedEnemy: Math.round((acc.silencedEnemy / n) * 10) / 10,
       ours: wrap(acc.ours),
       enemy: wrap(acc.enemy),
+      scheme: schemeStat(),
       stage: '被动 → 号位技能 → 阵容技能 → 军师技 → 单挑 → 三排和值（前中后战力之和直接比较）',
     }
   }
@@ -711,6 +818,14 @@ function createJob(opts) {
       if (r.winner === 'ours') acc.win++
       else if (r.winner === 'enemy') acc.lose++
       else acc.draw++
+      if (r.scheme) {
+        acc.schemeN++
+        acc.schemeLvSum += r.scheme.lv || 0
+        acc.schemeLvCnt[r.scheme.lv] = (acc.schemeLvCnt[r.scheme.lv] || 0) + 1
+        acc.schemeName = r.scheme.name || acc.schemeName
+        if (r.scheme.lv && r.scheme.name) acc.schemeLvName[r.scheme.lv] = r.scheme.name
+        if (r.scheme.caster === 'ours') acc.schemeOurs++
+      }
       if (r.solo) {
         acc.solo++
         if (r.solo.oursWin) acc.soloOurs++
@@ -746,4 +861,4 @@ function createJob(opts) {
   return { step, summary, stats: acc, first: first, instant: instant }
 }
 
-module.exports = { createJob, runOnce, prepare, DEFAULTS }
+module.exports = { createJob, runOnce, prepare, backIntelSum, curIntel, curForce, DEFAULTS }

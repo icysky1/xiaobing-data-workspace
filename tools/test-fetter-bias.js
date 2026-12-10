@@ -42,7 +42,7 @@ function makeDynEval(enemy) {
   return (oursSlots, enemySlotsForEval) => {
     const foeSlots = enemySlotsForEval && enemySlotsForEval.slots ? enemySlotsForEval.slots : enemySlotsForEval
     const sides = L.buildBattleSides(oursSlots, foeSlots, LV, LV, 0, 0)
-    const job = battle.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: {} })
+    const job = battle.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: { roll: 0 } })
     let rr; do { rr = job.step(100) } while (!rr.done)
     const st = rr.stats
     return { score: (st.ours.total - st.enemy.total) + (st.winRate - 0.5) * 200, ours: st.ours.total, enemy: st.enemy.total }
@@ -95,7 +95,7 @@ async function main() {
       }
       const topStr = Object.entries(eraTop).sort((a, b) => b[1] - a[1]).slice(0, 2).map((x) => x[0] + '×' + x[1]).join(' ')
       results.push({ ename, win: st.winRate, net: Math.round(st.ours.total - st.enemy.total), syn, bonds, dup, dt })
-      console.log('[bias=' + bias + '] ' + ename + '/' + petName + ' (' + dt.toFixed(1) + 's): 胜率' + (st.winRate * 100).toFixed(1) + '% 净差' + Math.round(st.ours.total - st.enemy.total) + ' syn=' + syn + ' 羁绊英雄=' + bonds + '/16 重复=' + dup + ' 时代Top=' + topStr + (dup > 0 ? ' ❌重复基础英雄' : ''))
+      console.log('[bias=' + bias + '] ' + ename + '/' + petName + ' (' + dt.toFixed(1) + 's): 胜率' + (st.winRate * 100).toFixed(1) + '% 净差' + Math.round(st.ours.total - st.enemy.total) + ' syn=' + syn + ' 羁绊英雄=' + bonds + '/16 重复=' + dup + ' 军师=' + (st.scheme ? ('L' + st.scheme.lv + (st.scheme.oursRate >= 0.5 ? '我' : '敌') + (st.scheme.oursRate * 100).toFixed(0) + '%') : '无') + ' 时代Top=' + topStr + (dup > 0 ? ' ❌重复基础英雄' : ''))
     }
   }
   const avg = (k) => results.reduce((s, r) => s + r[k], 0) / results.length

@@ -1079,6 +1079,31 @@ function resetUnits(units) {
   })
 }
 
+// 军师技加成/削弱（百分点）：我方「军师技效果+X%」加、敌方「敌军军师技效果-X%」减
+function schemeAddOf(sideCol, oppCol) {
+  let add = 0
+  ;(sideCol.effects || []).forEach((e) => {
+    if (e.type !== 'schemeBoost' || (e.side !== 'own' && e.side !== 'both')) return
+    let m = 1
+    if (e.holder && e.holder.silenced) m = 1 - (e.holder.silenceProb || 1)
+    add += e.v * e.prob * m
+  })
+  ;(oppCol.effects || []).forEach((e) => {
+    if (e.type !== 'schemeWeaken' || (e.side !== 'enemy' && e.side !== 'both')) return
+    add -= e.v * e.prob
+  })
+  return add * 100 // e.v 是小数（0.1 = 10%），这里折成百分点
+}
+
+// 军师技规格：交给 battleSim 在「阵容技后」按双方后排智力当场定档（不再用静态面板预估）
+// table 与 SCHEME_TABLE 同源，避免两处口径漂移
+function schemeSpecOf(sideCol, oppCol) {
+  return {
+    table: SCHEME_TABLE.map((s) => ({ lo: s.cond[0], hi: s.cond[1], f: s.f, i: s.i, name: s.name, lv: s.lv })),
+    add: schemeAddOf(sideCol, oppCol),
+  }
+}
+
 // side：本方（可能是发动方）；opp：对方。返回 { effect, info }
 function buildScheme(sideRes, oppRes, sideCol, oppCol, label) {
   const info = { has: false, label }
@@ -1096,20 +1121,10 @@ function buildScheme(sideRes, oppRes, sideCol, oppCol, label) {
   info.name = sc.name
   info.ratio = ratio
   // 军师技效果加成/削弱（百分点）
-  let add = 0
-  ;(sideCol.effects || []).forEach((e) => {
-    if (e.type !== 'schemeBoost' || (e.side !== 'own' && e.side !== 'both')) return
-    let m = 1
-    if (e.holder && e.holder.silenced) m = 1 - (e.holder.silenceProb || 1)
-    add += e.v * e.prob * m
-  })
-  ;(oppCol.effects || []).forEach((e) => {
-    if (e.type !== 'schemeWeaken' || (e.side !== 'enemy' && e.side !== 'both')) return
-    add -= e.v * e.prob
-  })
-  info.addPct = Math.round(add * 100)
-  const pf = Math.max(0, sc.f + add * 100)
-  const pi = Math.max(0, (sc.i || 0) + add * 100)
+  const addPts = schemeAddOf(sideCol, oppCol)
+  info.addPct = Math.round(addPts)
+  const pf = Math.max(0, sc.f + addPts)
+  const pi = Math.max(0, (sc.i || 0) + addPts)
   info.pf = Math.round(pf * 10) / 10
   info.pi = Math.round(pi * 10) / 10
   info.desc = '敌方' + (sc.i ? '全体' : '前排') + (sc.i ? '武力智力' : '武力') + '-' + info.pf + '%' + (sc.i && info.pi !== info.pf ? '/' + info.pi + '%' : '')
@@ -1249,6 +1264,9 @@ function sidePackets(col, foeCol, ownMap, foeMap) {
     return hi >= 0 ? col.units[hi] : Object.assign({}, e.holder)
   }
   ;(col.effects || []).forEach((e) => {
+    // 军师技不再走静态报文：档位必须由 battleSim 在「阵容技后」按双方后排智力当场定
+    // （静态面板的区间中点是期望值，与单场实际后排智力可差 10%+，会把档位判错）
+    if (e.fromScheme) return
     const from = e.holder ? col.units.indexOf(e.holder) : -1
     const slot = from >= 0 ? noOf(col.units[from]) : 0
     // 效果来源：fac=阵营/羁绊（被动）、pet=神兽技能、hero=英雄技能
@@ -1353,6 +1371,8 @@ function makeBattleSide(label, res, petBase, finalMult) {
       selfI: u.selfI || 0,
       inheritF: u.inheritF || 0,
       inheritI: u.inheritI || 0,
+      schemeImmune: u.schemeImmune || 0, // 无视敌军军师技效果（动态结算时按此比例折免）
+      negResist: u.negResist || 0,
     })),
     skills: [],
   }
@@ -1413,6 +1433,9 @@ function buildBattleSides(oursSlots, enemySlots, petLvOurs, petLvEnemy, rankOurs
 
   const ours = makeBattleSide('我方', oursRes, bpO.petBase, rankMultOurs)
   const enemy = makeBattleSide('敌方', enemyRes, bpE.petBase, rankMultEnemy)
+  // 军师技：动态定档（双方都挂规格，推演时由后排智力强的一方当场发动）
+  ours.schemeSpec = schemeSpecOf(oc, ec)
+  enemy.schemeSpec = schemeSpecOf(ec, oc)
   // 先手/秒杀判定用基础战力，也需含官阶（与终局同口径）
   ours.power = powerOurs * rankMultOurs
   enemy.power = powerEnemy * rankMultEnemy
@@ -1933,7 +1956,10 @@ Page({
       const sides = buildBattleSides(oursSlots, foeSlots, dynLV, dynLVE, dynRank, dynRankE)
       // 4 场足够定方向（田忌赛马是碾压性策略），固定种子保证可复现；
       // 真机上 16 场会被放大到 10s+ 卡住 UI，降到 4 场后约 4-5s。最终胜率另用 400 场验证。
-      const jb = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: {} })
+      // roll:0 —— 搜索阶段关掉单场数值浮动：±5%/单位的随机抽样会让「A 比 B 强」的比较变成
+      // 掷骰子（2026-12-10 实测：开启后帝江镜像 89%→49%、优化净差 3551→2627）。
+      // 浮动只在面向用户的推演/胜率里生效，搜索用期望值比较才稳定。
+      const jb = battleSim.createJob({ ours: sides.ours, enemy: sides.enemy, sims: 4, opt: { roll: 0 } })
       let rr
       do { rr = jb.step(100) } while (!rr.done)
       const st = rr.stats
@@ -2425,6 +2451,17 @@ Page({
       { k: '我方', c: '#b03a2e', v: rows(st.ours), r: `区间 ${st.ours.min}~${st.ours.max}` },
       { k: '敌方', c: '#3d6f8e', v: rows(st.enemy), r: `区间 ${st.enemy.min}~${st.enemy.max}` },
     ]
+    // 军师技：档位由每场「阵容技后后排智力之比」当场判定（客户端 getBackBattleNum 口径）
+    if (st.scheme) {
+      const mine = st.scheme.oursRate >= 0.5
+      const rate = Math.round((mine ? st.scheme.oursRate : 1 - st.scheme.oursRate) * 100)
+      lines.push({
+        k: '军师',
+        c: '#8a6d1f',
+        v: 'L' + st.scheme.lv + (st.scheme.name ? '「' + st.scheme.name + '」' : '') + ' ' + (mine ? '我方' : '敌方') + '发动 ' + rate + '%',
+        r: '后 6 号位智力之和比 · 当场定档（均档 L' + st.scheme.avgLv + '）',
+      })
+    }
     this.setData({
       battleRunning: false,
       battleProgress: '',
