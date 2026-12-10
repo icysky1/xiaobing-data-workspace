@@ -34,5 +34,12 @@ tools/captures/*
 !tools/captures/
 !tools/captures/replay_truth.json
 !tools/captures/replay_battles.json
+!tools/captures/replay_battles_1210b.json
 !tools/captures/stage_compare.json
 !tools/captures/WS_frames.jsonl
+# 2026-12-10 第二批 15 场称王战校准基准（新电脑同步必需）
+!tools/captures/replay_truth_1210.json
+!tools/captures/replay_battles_new_1210.json
+!tools/captures/WS_new_1210.jsonl
+!tools/captures/今日称王战记录-1210.md
+!tools/captures/_baseline_6/
