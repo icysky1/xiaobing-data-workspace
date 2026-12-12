@@ -134,8 +134,9 @@ function prepare(side) {
     baseImax: u.baseImax,
     inheritF: u.inheritF || 0,
     inheritI: u.inheritI || 0,
-    selfF: u.selfF || 0, // 神兽图鉴1级中值（自身基础底数，updatePets 用）
+    selfF: u.selfF || 0, // 神兽自身基础（图鉴最大值 × 等级成长倍率，updatePets 直接用）
     selfI: u.selfI || 0,
+    selfMult: u.selfMult || 1,
     schemeImmune: u.schemeImmune || 0, // 无视敌军军师技效果的覆盖比例
     negResist: u.negResist || 0,
     dfm: 1,
@@ -203,6 +204,7 @@ function cloneState(p, roll) {
       inheritI: u.inheritI || 0,
       selfF: u.selfF || 0,
       selfI: u.selfI || 0,
+      selfMult: u.selfMult || 1,
       schemeImmune: u.schemeImmune || 0,
       negResist: u.negResist || 0,
       df: 0,
@@ -236,15 +238,16 @@ function cloneState(p, roll) {
 //   神兽 = baseFightPower(自身基础) + Σ(同排英雄 caulatePetInheritBattleNum=基础+羁绊+强化)×petInherit‰
 //          → 再过 eraAddition(阵营) 等统一乘算层
 //   用户极限实验实锤：中排英雄全拿下+神器全卸下，鸣蛇(93级含成长)仍有武/智≈7000 → 神兽有自身基础。
-//   众生平等口径实测（6场回放真值反推，diag-pet-self-base.js）：鸣蛇910804 自身基础≈559(武)/563(智)
-//   ≈ 图鉴1级中值32×17.5。神兽继承相同、技能档位随等级不同（比例85%不变）。
+// ★ 2026-12-11 抓包定案（众生平等 5 场纯兽，精确到小数位）：自身基础 = 图鉴 fp/sp 最大值 × 等级成长倍率
+//   （1 + petLevel[lv].addAttribute[品质档]/1000），见 utils/petBase.js。
+//   花谜引 lv1 = 11/32、鸵鼠 lv1 = 8/22、琴虫 lv39 = 45.782/133.184（倍率 4.162，与实测完全一致）。
+//   → 旧的 17.5 系数作废（它等价于「SSSS 100 级」，对 SS 会高估近 60%）；1.87 只是面板展示层倍率。
 // 12-05 实战定案（战斗2逐帧截图反推）：客户端所有英雄/神兽技能的百分比增量都作用于「进场底数」
 //   —— 涸泽之咒+41%→黄帝+148（148/0.41≈361=进场武）、律动+29%→+103（≈355）、掠影+60%→+212（≈353），
 //   全部落在进场态 350~370，而非被技能滚雪球放大后的当前值。
 // 若继承当前值(curForce，含累积 addF)，神兽会随每轮增益反复放大 → 中排虚高到 22700+（实战仅 15550）。
 // 故每次技能结算后按同排英雄的进场快照 f0/i0 重设神兽底数；f0 尚未记录的被动阶段退化用当前值
 // （此时 addF=0，当前值即进场裸值）。覆盖式，神兽自身的 df/pfm 等仍作用在其上。
-const PET_SELF_MULT = 17.5 // 神兽自身基础放大系数：众生平等口径 = 图鉴1级中值 × 17.5（鸣蛇实测 ≈560）
 function updatePets(state) {
   if (!state || !state.units) return
   for (let i = 0; i < state.units.length; i++) {
@@ -259,8 +262,8 @@ function updatePets(state) {
       sF += (h.f0 || curForce(h)) / (h.pfm || 1)
       sI += (h.i0 || curIntel(h)) / (h.pim || 1)
     }
-    pet.baseFmin = pet.baseFmax = (pet.selfF || 0) * PET_SELF_MULT + (sF * pet.inheritF) / 100
-    pet.baseImin = pet.baseImax = (pet.selfI || 0) * PET_SELF_MULT + (sI * pet.inheritI) / 100
+    pet.baseFmin = pet.baseFmax = (pet.selfF || 0) + (sF * pet.inheritF) / 100
+    pet.baseImin = pet.baseImax = (pet.selfI || 0) + (sI * pet.inheritI) / 100
   }
 }
 
@@ -379,18 +382,44 @@ function fireRaw(sk, side, foe, tally, ctx) {
   if (sk.p !== undefined && sk.p < 1 && rnd() > sk.p) return
   tally.fired++
   if (ctx) {
+    // 「武力/智力最高N名」动态重选目标（客户端 100506 勇魂 2026-12-10 实锤：
+    //   按技能结算后的当前武力取 Top2，不是基础武力区间中点）。
+    // 静态报文的 d.t 是按基础武力定死的 TopN；这里在同一候选池内按施放时当前值重排，
+    // 再按位置把 d.t 映射到新目标。增量数值（apF/apI 百分比）不动，结算时按新目标当前值折算。
+    let tmap = null
+    if (sk.dynSel && sk.dynPool && sk.dynPool.length && ctx.mode !== 'snap') {
+      const sel = sk.dynSel
+      const tgtSide = sk.dynSide === 'foe' ? foe : side
+      const keyOf = (u) => {
+        const f = curForce(u), i = curIntel(u)
+        return sel.attr === 'f' ? f : sel.attr === 'i' ? i : f + i
+      }
+      const ranked = sk.dynPool.slice().sort((a, b) => {
+        const ua = tgtSide.units[a], ub = tgtSide.units[b]
+        if (!ua || !ub) return 0
+        const ka = keyOf(ua), kb = keyOf(ub)
+        return sel.low ? ka - kb : kb - ka
+      })
+      const picked = ranked.slice(0, sel.n || 1)
+      const deltas = sk.dynSide === 'foe' ? (sk.foe || []) : (sk.own || [])
+      const staticOrder = []
+      deltas.forEach((d) => { if (staticOrder.indexOf(d.t) < 0) staticOrder.push(d.t) })
+      tmap = {}
+      staticOrder.forEach((st, k) => { if (picked[k] !== undefined) tmap[st] = picked[k] })
+    }
+    const mapT = (t) => (tmap && tmap[t] !== undefined) ? tmap[t] : t
     // 战斗技能：绝对增量（参考值×pct + 固定值）
     const own = sk.own || []
     for (let i = 0; i < own.length; i++) {
       const d = own[i]
-      const u = side.units[d.t]
+      const u = side.units[mapT(d.t)]
       if (!u) continue
       applyActiveDelta(u, d, ctx.own)
     }
     const foeD = sk.foe || []
     for (let i = 0; i < foeD.length; i++) {
       const d = foeD[i]
-      const u = foe.units[d.t]
+      const u = foe.units[mapT(d.t)]
       if (!u) continue
       // 免负面：英雄技能的负面增量不生效（阵营/神兽来源不挡）
       if (u.negImmune && sk.srcKind === 'hero' && isNegDelta(d)) continue

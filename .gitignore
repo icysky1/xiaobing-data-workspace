@@ -43,3 +43,13 @@ tools/captures/*
 !tools/captures/WS_new_1210.jsonl
 !tools/captures/今日称王战记录-1210.md
 !tools/captures/_baseline_6/
+# 2026-12-11 61 场真值与对账基准（神兽公式定案后全量对账，换机对账必需）
+!tools/captures/replay_battles_1211.json
+!tools/captures/replay_battles_1211_full.json
+!tools/captures/replay_battles_1211c.json
+!tools/captures/replay_battles_1211c_backup.json
+!tools/captures/replay_truth_1210b.json
+!tools/captures/final_range_61.json
+!tools/captures/final_range_compare.json
+!tools/captures/newrecords_compare.json
+!tools/captures/_basepower_era.json

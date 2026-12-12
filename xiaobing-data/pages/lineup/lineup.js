@@ -5,6 +5,7 @@ const eraSkillData = require('../../data/eraSkill.js')
 const formationCode = require('../../utils/formationCode.js')
 const lineupOptimizer = require('../../utils/lineupOptimizer.js')
 const battleSim = require('../../utils/battleSim.js')
+const petBase = require('../../utils/petBase.js')
 const { canViewModule } = require('../../utils/settings')
 
 const Q_COLOR = { 1: '#9aa0a6', 2: '#2e9dbe', 3: '#a058c8', 4: '#e0913c', 5: '#c85f50', 6: '#e0417a' }
@@ -694,8 +695,11 @@ function collectSide(slots, petLv, rankPct, rankInBase) {
     const iMin = (u.iqMin !== undefined ? u.iqMin : u.iq) * (u.kind === 'pet' ? 1 : rm)
     const iMax = (u.iqMax !== undefined ? u.iqMax : u.iq) * (u.kind === 'pet' ? 1 : rm)
     if (u.kind === 'pet') {
-      // selfF/selfI = 图鉴1级中值（原始自身基础底数，神兽进场 = 自身基础×17.5 + 同排英雄(基础+羁绊)×继承‰）
-      units.push({ kind: 'pet', id: u.id, name: u.name, row: s.col, slotIdx: s.idx, baseFmin: fMin, baseFmax: fMax, baseImin: iMin, baseImax: iMax, selfF: (fMin + fMax) / 2, selfI: (iMin + iMax) / 2, gender: 0, era: '', pf: 0, pi: 0, df: 0, di: 0, inheritF: u.inheritF || 0, inheritI: u.inheritI || 0 })
+      // selfF/selfI = 神兽自身基础（2026-12-11 定案）＝ 图鉴 fp/sp 最大值 × (1+addAttribute[品质档]/1000)
+      // 与站位无关；神兽进场 = selfF/selfI + 同排英雄(基础+羁绊)×inherit%
+      const pLv = petLv === undefined ? PET_LV : normPetLv(petLv)
+      const sb = petBase.selfBase({ fp: [fMin, fMax], sp: [iMin, iMax], quality: u.quality }, pLv)
+      units.push({ kind: 'pet', id: u.id, name: u.name, row: s.col, slotIdx: s.idx, baseFmin: fMin, baseFmax: fMax, baseImin: iMin, baseImax: iMax, selfF: sb.f, selfI: sb.i, selfMult: sb.mult, petLv: pLv, gender: 0, era: '', pf: 0, pi: 0, df: 0, di: 0, inheritF: u.inheritF || 0, inheritI: u.inheritI || 0 })
     } else {
       const h = heroesMap[u.id]
       units.push({ kind: 'hero', id: u.id, name: u.name, row: s.col, slotIdx: s.idx, baseFmin: fMin, baseFmax: fMax, baseImin: iMin, baseImax: iMax, gender: h ? h.gender : 0, era: h ? h.era : '', pf: 0, pi: 0, df: 0, di: 0 })
@@ -998,8 +1002,9 @@ function computeSide(collect, oppEffects, opt) {
     u.effImin = Math.max(0, Math.min(cI1, cI2))
     u.effImax = Math.max(0, Math.max(cI1, cI2))
   })
-  // 神兽底数（12-07 客户端源码+真值定案）：自身基础(图鉴1级中值×17.5) + 同排英雄【基础+羁绊，不含阵营层】× 系数(inherit/100)，
+  // 神兽底数（2026-12-11 抓包定案）：自身基础 + 同排英雄【基础+羁绊，不含阵营层】× 系数(inherit/100)，
   // 覆盖自身底数；阵营乘算由下方 effF 重算段统一作用（与客户端 caculateHeroInheritBattleNum 一致）
+  // 自身基础 = selfF/selfI（图鉴最大值 × 等级成长倍率，见 utils/petBase.js），不再乘任何常数。
   if (petUnit && (petUnit.inheritF || petUnit.inheritI)) {
     const sumRow = (attr, skip) => {
       let sMin = 0, sMax = 0
@@ -1014,11 +1019,10 @@ function computeSide(collect, oppEffects, opt) {
     }
     const fh = sumRow('F', petUnit)
     const ih = sumRow('I', petUnit)
-    const SELF_MULT = 17.5 // 与 battleSim PET_SELF_MULT 一致：图鉴1级中值 × 17.5 ≈ 鸣蛇实测自身基础560
-    petUnit.baseFmin = (petUnit.selfF || 0) * SELF_MULT + (fh.min * (petUnit.inheritF || 0)) / 100
-    petUnit.baseFmax = (petUnit.selfF || 0) * SELF_MULT + (fh.max * (petUnit.inheritF || 0)) / 100
-    petUnit.baseImin = (petUnit.selfI || 0) * SELF_MULT + (ih.min * (petUnit.inheritI || 0)) / 100
-    petUnit.baseImax = (petUnit.selfI || 0) * SELF_MULT + (ih.max * (petUnit.inheritI || 0)) / 100
+    petUnit.baseFmin = (petUnit.selfF || 0) + (fh.min * (petUnit.inheritF || 0)) / 100
+    petUnit.baseFmax = (petUnit.selfF || 0) + (fh.max * (petUnit.inheritF || 0)) / 100
+    petUnit.baseImin = (petUnit.selfI || 0) + (ih.min * (petUnit.inheritI || 0)) / 100
+    petUnit.baseImax = (petUnit.selfI || 0) + (ih.max * (petUnit.inheritI || 0)) / 100
     // 用新底数重算神兽的生效区间（它也吃阵营/技能的增减益，比值部分与新底数相乘）
     const kfP = (1 + petUnit.pf) * (petUnit.pfm === undefined ? 1 : petUnit.pfm)
     const kiP = (1 + petUnit.pi) * (petUnit.pim === undefined ? 1 : petUnit.pim)
@@ -1349,7 +1353,20 @@ function sidePackets(col, foeCol, ownMap, foeMap) {
     const own = toOwn ? scaleDeltas(ownMap.get(e) || [], lxMult) : []
     const foe = toFoe ? scaleDeltas(foeMap.get(e) || [], lxMult) : []
     if (!own.length && !foe.length) return
-    pkts.push({ from: from, slot: slot, kind: 'buff', phase: phase || 'slot', p: p, own: own, foe: foe, tag: e.raw || '', srcKind: srcKind, lx: lxMult ? true : undefined })
+    // 「武力/智力最高N名」目标需按施放时的当前值重排（客户端 100506 勇魂实测：按技能结算后武力取Top2，
+    // 不是基础武力中点）。带上候选池（静态 pool 的全体 idx）+ 选择器，fire 时在同一池内按 curForce/curIntel 重排。
+    // 候选池 = 该技能理论上可命中的全体（如「我方武力最高2名」的池 = 我方全体英雄），
+    // 静态 resolvePool 已把 TopN 缩成 2 个目标，这里改用完整池供动态重选。
+    let dynSel = null, dynPool = null, dynSide = null
+    if (e.sel && e.sel.kind === 'top') {
+      dynSel = e.sel
+      dynSide = toFoe && !toOwn ? 'foe' : 'own'
+      const poolSide = dynSide === 'foe' ? foeCol : col
+      const full = resolvePool(Object.assign({}, e, { sel: Object.assign({}, e.sel, { n: 999 }) }), poolSide.units, holderArg(e))
+      dynPool = idxOf(poolSide, full.pool)
+    }
+    pkts.push({ from: from, slot: slot, kind: 'buff', phase: phase || 'slot', p: p, own: own, foe: foe, tag: e.raw || '', srcKind: srcKind, lx: lxMult ? true : undefined,
+      dynSel: dynSel, dynSide: dynSide, dynPool: dynPool })
   })
   return pkts
 }
@@ -1367,8 +1384,9 @@ function makeBattleSide(label, res, petBase, finalMult) {
       baseFmax: u.kind === 'pet' && petBase ? petBase.baseFmax : u.baseFmax,
       baseImin: u.kind === 'pet' && petBase ? petBase.baseImin : u.baseImin,
       baseImax: u.kind === 'pet' && petBase ? petBase.baseImax : u.baseImax,
-      selfF: u.selfF || 0, // 神兽图鉴1级中值（battleSim updatePets 重算底数用）
+      selfF: u.selfF || 0, // 神兽自身基础（图鉴最大值 × 等级成长倍率），battleSim updatePets 重算底数用
       selfI: u.selfI || 0,
+      selfMult: u.selfMult || 1,
       inheritF: u.inheritF || 0,
       inheritI: u.inheritI || 0,
       schemeImmune: u.schemeImmune || 0, // 无视敌军军师技效果（动态结算时按此比例折免）
@@ -1757,7 +1775,7 @@ Page({
       else heroCnt++
     })
     if (!entries.length) {
-      this.setData({ myCode: '', myCodeCount: '', myCodeTip: '上方布阵后自动生成（支持 16 英雄 + 1 神兽）' })
+      this.setData({ myCode: '', myCodeCount: '', myCodeTip: '下方布阵后自动生成（支持 16 英雄 + 1 神兽）' })
       return
     }
     try {

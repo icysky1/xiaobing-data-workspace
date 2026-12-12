@@ -1,13 +1,55 @@
-<view class="sim-notice">⚠️ 由于技能的随机性，推演结果仅供参考，不保证与实战一致</view>
+<view class="sim-notice">⚠️ 由于技能的随机性，推演结果仅供参考，不保证与实战完全一致</view>
 <view class="card">
   <!-- 我方 / 敌方 切换 -->
-  <view class="side-tabs">
+  <view class="side-tabs" style="margin-bottom:0">
     <view class="side-tab ours {{side === 'ours' ? 'on' : ''}}" bindtap="switchSide" data-s="ours">🛡️ 我方阵容</view>
     <view class="side-tab enemy {{side === 'enemy' ? 'on' : ''}}" bindtap="switchSide" data-s="enemy">⚔️ 敌方阵容</view>
   </view>
+</view>
+
+<!-- 我方阵容码生成 / 导入（紧随「我方阵容」标签） -->
+<view wx:if="{{side === 'ours'}}" class="card code-card">
+  <view class="lab">🔑 我方阵容码 · 复制到游戏一键复刻站位</view>
+  <view wx:if="{{myCode}}" class="code-out">
+    <text class="code-str" selectable="{{true}}" user-select="{{true}}">{{myCode}}</text>
+  </view>
+  <view wx:if="{{!myCode}}" class="code-empty dim">下方布阵后自动生成（支持 16 英雄 + 1 神兽）</view>
+  <view class="code-actions">
+    <view class="code-btn main" bindtap="copyMyCode">📋 复制阵容码</view>
+    <view class="code-btn" bindtap="refreshMyCode">↻ 重新生成</view>
+  </view>
+  <view wx:if="{{myCodeTip}}" class="code-tip">{{myCodeTip}}</view>
+  <view class="sect">📥 导入我方阵容码 · 粘贴后自动解析并摆满我方 18 格</view>
+  <view class="code-row">
+    <input class="code-input" placeholder="粘贴 Z3 开头的阵容码" placeholder-class="code-ph" value="{{ourCodeText}}" bindinput="onOurCodeInput" confirm-type="done" bindconfirm="importOurCode" />
+    <view class="code-btn main" bindtap="importOurCode">导入</view>
+  </view>
+  <view class="code-actions">
+    <view class="code-btn" bindtap="pasteOurCode">📋 从剪贴板粘贴</view>
+    <view class="code-btn ghost" bindtap="clearOurCode">清空</view>
+  </view>
+  <view wx:if="{{ourCodeTip}}" class="code-tip">{{ourCodeTip}}</view>
+  <view class="code-hint dim">可直接导入自己的游戏阵容码，再点「生成克制阵容」以它为底优化；下方布阵后这里会自动生成新的阵容码。</view>
+</view>
+
+<!-- 敌方阵容码导入（紧随「敌方阵容」标签） -->
+<view wx:if="{{side === 'enemy'}}" class="card code-card">
+  <view class="lab">📋 敌方阵容码导入 · 粘贴后自动解析并摆满敌方 18 格</view>
+  <view class="code-row">
+    <input class="code-input" placeholder="粘贴 Z3 开头的阵容码" placeholder-class="code-ph" value="{{codeText}}" bindinput="onCodeInput" confirm-type="done" bindconfirm="importCode" />
+    <view class="code-btn main" bindtap="importCode">导入</view>
+  </view>
+  <view class="code-actions">
+    <view class="code-btn" bindtap="pasteCode">📋 从剪贴板粘贴</view>
+    <view class="code-btn ghost" bindtap="clearCode">清空</view>
+  </view>
+  <view wx:if="{{codeTip}}" class="code-tip">{{codeTip}}</view>
+</view>
+
+<view class="card">
   <view class="head-row">
     <view class="lab" style="flex:1">
-      {{side === 'ours' ? '我方' : '敌方'}}阵容 · 众生平等：全员 1 级基础值，只拼羁绊 / 阵营 / 阵容技能 / 技能 / 神兽
+      {{side === 'ours' ? '我方' : '敌方'}}阵容
     </view>
     <view class="era-btn" bindtap="toggleCmpOverlay">🏷️ 阵营加成</view>
   </view>
@@ -33,12 +75,12 @@
                   <view class="tile" style="border-color:{{s.unit.qcolor}}">
                     <view class="slot-no">{{s.no}}号位</view>
                     <view class="tile-top" style="background:{{s.unit.qcolor}}">
-                      {{s.unit.kind === 'pet' ? '神兽·1级' : '英雄·1级'}}
+                      {{s.unit.kind === 'pet' ? '神兽·Lv' + petLvOurs : '英雄·1级'}}
                     </view>
                     <view class="tile-name" style="color:{{s.unit.qcolor}}">{{s.unit.kind === 'pet' ? '🐉' : ''}}{{s.unit.name}}</view>
                     <view class="tile-stat">
                       武{{s.unit.forceMin}}-{{s.unit.forceMax}} 智{{s.unit.iqMin}}-{{s.unit.iqMax}}
-                      <block wx:if="{{s.unit.kind === 'pet'}}">（含继承）</block>
+                      <block wx:if="{{s.unit.kind === 'pet'}}">（图鉴底数）</block>
                     </view>
                   </view>
                 </block>
@@ -263,46 +305,6 @@
       <text class="bs-r">{{item.r}}</text>
     </view>
   </block>
-</view>
-
-<!-- 我方阵容码生成 / 导入 -->
-<view wx:if="{{side === 'ours'}}" class="card code-card">
-  <view class="lab">🔑 我方阵容码 · 复制到游戏一键复刻站位</view>
-  <view wx:if="{{myCode}}" class="code-out">
-    <text class="code-str" selectable="{{true}}" user-select="{{true}}">{{myCode}}</text>
-  </view>
-  <view wx:if="{{!myCode}}" class="code-empty dim">上方布阵后自动生成（支持 16 英雄 + 1 神兽）</view>
-  <view class="code-actions">
-    <view class="code-btn main" bindtap="copyMyCode">📋 复制阵容码</view>
-    <view class="code-btn" bindtap="refreshMyCode">↻ 重新生成</view>
-  </view>
-  <view wx:if="{{myCodeTip}}" class="code-tip">{{myCodeTip}}</view>
-  <view class="sect">📥 导入我方阵容码 · 粘贴后自动解析并摆满我方 18 格</view>
-  <view class="code-row">
-    <input class="code-input" placeholder="粘贴 Z3 开头的阵容码" placeholder-class="code-ph" value="{{ourCodeText}}" bindinput="onOurCodeInput" confirm-type="done" bindconfirm="importOurCode" />
-    <view class="code-btn main" bindtap="importOurCode">导入</view>
-  </view>
-  <view class="code-actions">
-    <view class="code-btn" bindtap="pasteOurCode">📋 从剪贴板粘贴</view>
-    <view class="code-btn ghost" bindtap="clearOurCode">清空</view>
-  </view>
-  <view wx:if="{{ourCodeTip}}" class="code-tip">{{ourCodeTip}}</view>
-  <view class="code-hint dim">可直接导入自己的游戏阵容码，再点「生成克制阵容」以它为底优化；布阵后上方会自动生成新的阵容码。</view>
-</view>
-
-<!-- 敌方阵容码导入 -->
-<view wx:if="{{side === 'enemy'}}" class="card code-card">
-  <view class="lab">📋 游戏阵容码导入 · 粘贴后自动解析并摆满敌方 18 格</view>
-  <view class="code-row">
-    <input class="code-input" placeholder="粘贴 Z3 开头的阵容码" placeholder-class="code-ph" value="{{codeText}}" bindinput="onCodeInput" confirm-type="done" bindconfirm="importCode" />
-    <view class="code-btn main" bindtap="importCode">导入</view>
-  </view>
-  <view class="code-actions">
-    <view class="code-btn" bindtap="pasteCode">📋 从剪贴板粘贴</view>
-    <view class="code-btn ghost" bindtap="clearCode">清空</view>
-  </view>
-  <view wx:if="{{codeTip}}" class="code-tip">{{codeTip}}</view>
-  <view class="code-hint dim">阵容码只含站位与英雄，不含等级/星级/装备；众生平等下等级本就拉平，导入后可直接对比。阵内神兽自动放到对应号位。</view>
 </view>
 
 <!-- 双方对比（解析区间口径与推演口径差距大，易误读，已按需撤下；compare 数据仍供阵营加成悬浮面板使用） -->

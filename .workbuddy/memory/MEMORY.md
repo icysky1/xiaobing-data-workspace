@@ -13,7 +13,8 @@
 
 ## 神兽战力定案（2026-12-07 443b174，客户端源码+用户实验+6场真值三重实锤）
 - 神兽进场武智 = 自身基础C×阵营 + 同排英雄【基础+羁绊（不含阵营层）】×inherit/100×阵营；继承基数不含阵营/科技/神器/称号/主动技能（客户端 caculateHeroInheritBattleNum，unpacked/107/scripts.dec.bin）。
-- C = 图鉴1级中值(fp/sp)×17.5≈560（鸣蛇910804实测C_f=559/C_i=563；正常游戏93级自身≈7000即成长层）。两兽继承系数均85/85（data/pets.js，petsData=data/pets.js 而非 pages/pets/pets.json）。
+- C ★ 2026-12-11 抓包定案（推翻 17.5）：**C = 图鉴 fp/sp 最大值 × (1 + petLevel[等级].addAttribute[品质档]/1000)**。5 场纯兽真值零残差：花谜引 lv1=11/32、鸵鼠 lv1=8/22、琴虫 lv39=45.782/133.184（倍率4.162=1+3162/1000）。与站位无关。旧 17.5 = SSSS@100级，故 SSSS 准、SS 高估 60%；1.87 只是面板展示层（含阵营/星级）。品质档 D0 C1 B2 A3 S4 SS5 SSS6 SSSS7 U8。实现在 `xiaobing-data/utils/petBase.js` + `data/petLevel.js`（生成脚本 tools/gen_pet_level_data.py），回归 tools/test-pet-base-1211.js（10/10）。
+- 两兽继承系数均85/85（data/pets.js，petsData=data/pets.js 而非 pages/pets/pets.json）；注意 inherit 单位是**百分数**（85=85%），不是千分数。
 - 神兽有自身基础（用户极限实验：英雄全拿下+神器卸下后鸣蛇仍武/智≈7000），不要回退成纯继承。
 - 修复后：进场态误差平均1.1%/最大2.6%（36/36达标），frame95胜负翻转已修；实战4攻方胜率19.8%→40.7%（仍未过半，中排校准偏差待收数据）。
 - 诊断坑：battleSim res.units 是跳过空位的紧凑数组，定位神兽按 slotIdx find（diag-pet-self-base.js）。
@@ -38,8 +39,14 @@
 - **落地**：`battleSim.backIntelSum` + `fireScheme`，runOnce 在阵容技后取 backI 当场定档；`lineup.js` 用 `schemeSpec` 传规格、`sidePackets` 不再发静态档位报文。**相等必须掷硬币**，固定判我方会给镜像白送军师技（53%→68%）。
 - **验证**：41 场回放 胜负方向 41/41、发动方一致 40/41、档位一致 33/41（未中全在边界±30‰）、三排和误差 5.3%。
 - **roll**：`DEFAULTS.roll=0.05`（逐单位进场 F/I 均匀浮动，复现真值波动：12场组 真4.1% vs 模拟5.7%）；**搜索/优化阶段必须 `roll:0`**，否则候选比较变掷骰子（帝江镜像 89%→49%、优化净差 3551→2627）。
-- **残留**：敌方神兽等级未知（金乌真值724 vs 模型1454）导致后排智力±10~100%；"武力最高N名"类技能落点在真值里与模型不同（f75 蚩尤）；单挑 -50% 在真值前排看不到（ΣF×1.5 精确）。
+- **残留更新（2026-12-11）**：①敌方神兽等级**已解决**——回放 skillPower 的 skillId 分档可精确反推（pets.json unlockLevels，工具 tools/replay-infer-petlv-solo.js）；此前"未知"只是旧回放没抓到神兽技能档，新抓3场鸣蛇≥90/人鱼≥45。②"武力最高N名"落点已修（2026-12-10 动态当前武力排序）。③单挑-50%**确认计入终局**——新抓到 detail.soloNew/soloAfter 字段（正键我方号位/负键敌方号位，败者武力减半），引擎 topFront() 口径正确；旧"看不到腰斩"是号位映射错误（误把 preparePower 数组前6当号位1-6，实际前排=1/4/7/10/13/16）导致的误判。
 
 ## 增幅机制（2026-12-05 实战4实锤）
 - 「受到所有技能加成效果+50%」：被增幅单位后续技能正增量×1.5，负增量不放大；号位技/阵营技都放大。battleSim fireRaw amp 分支 + applyActiveDelta 乘数，报文由 sidePackets kind:'amp' 提供。
 - computeSide trace 模式必须剔除 amp 效果：静态期望折算（随机1名+50%→全体×1.1）与动态实放双重计入，且经 era 快照复利放大。静态面板折算保留。
+
+## 抓包环境（PC 微信，2026-12-11 固化）
+- 开工照 `工作记录与抓包方法总结.md` §2.4「一分钟开工清单」执行，勿再摸索。固定项：mitmproxy 12.3.1 在 `.workbuddy/binaries/python/versions/3.13.12/`，exe=`Scripts/mitmdump.exe`，CA 在 `~/.mitmproxy/`（已受信，勿删），监听 127.0.0.1:8080，落盘 `tools/captures/WS_frames.jsonl`。
+- 起服务必须用 exe 全路径（`python -m mitmproxy.tools.main` 静默不起监听）；代理开关用 `python tools/proxy.py on|off`（reg.exe 被安全策略拉黑）。
+- 重装命令 `python -m pip install "mitmproxy==12.3.1"` 必须直连，镜像会 `No matching distribution`。
+- 抓完 `tools/stop_capture.bat` 关代理，并彻底重启微信，否则游戏登不上。
